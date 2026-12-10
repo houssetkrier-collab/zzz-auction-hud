@@ -121,6 +121,7 @@ class ValuationEngine:
                 jackpot_4m_prob=0.0,
                 assassin_z_prob=0.0,
                 bid_button_plan="请先按 F9 识图或点击 12×10 棋盘",
+                early_snipe_advice="等待盘面数据以评估提前抢拍收益",
                 recommendation="盘面暂无有效藏品块，请先识图或点选棋盘格子",
                 recommendation_level="CAUTION",
                 block_expected_values={},
@@ -259,6 +260,14 @@ class ValuationEngine:
             estimated_rebate = 0.0
 
         risk_flags = self._detect_risk_flags(active_blocks, venue, constraints.excluded_categories)
+        early_snipe = self._evaluate_early_snipe(
+            active_blocks=active_blocks,
+            current_bid=current_bid,
+            optimal_cap=optimal_cap,
+            mean_val=mean_val,
+            std_val=std_val,
+            jackpot_4m_prob=jackpot_4m_prob,
+        )
         rec_text, rec_level = self._recommend_action(
             current_bid=current_bid,
             optimal_cap=optimal_cap,
@@ -298,6 +307,7 @@ class ValuationEngine:
             jackpot_4m_prob=jackpot_4m_prob,
             assassin_z_prob=assassin_z_prob,
             bid_button_plan=bid_plan,
+            early_snipe_advice=early_snipe,
             recommendation=rec_text,
             recommendation_level=rec_level,
             block_expected_values=block_ev_map,
@@ -667,6 +677,26 @@ class ValuationEngine:
                     )
                 )
         return flags
+
+    @staticmethod
+    def _evaluate_early_snipe(
+        active_blocks: Sequence[BoardBlock],
+        current_bid: float,
+        optimal_cap: float,
+        mean_val: float,
+        std_val: float,
+        jackpot_4m_prob: float,
+    ) -> str:
+        """Assess whether early sniping beats waiting for additional clues (VoI heuristic)."""
+        unknown_ratio = sum(1 for b in active_blocks if b.rarity == Rarity.UNKNOWN) / max(1, len(active_blocks))
+        cv = std_val / max(1.0, mean_val)
+        if current_bid > 0 and current_bid > optimal_cap:
+            return "提前抢拍：❌ 极不划算（当前已超最优止损 B*，应放弃等返还）"
+        if cv <= 0.22 and (current_bid <= 0 or current_bid <= optimal_cap * 0.78):
+            return f"提前抢拍：✅ 值得考虑（分布已收敛 CV={cv:.2f}，信息优势明显）"
+        if jackpot_4m_prob >= 0.30 and unknown_ratio <= 0.40:
+            return f"提前抢拍：⚡ 可博高赔率（400w头奖概率 {jackpot_4m_prob*100:.0f}%，防对手抢先）"
+        return f"提前抢拍：⏳ 暂不建议（未知块 {unknown_ratio*100:.0f}% / 波动 CV={cv:.2f}，先补线索降低信息差）"
 
     @staticmethod
     def _recommend_action(

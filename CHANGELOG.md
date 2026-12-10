@@ -2,6 +2,19 @@
 
 All notable changes to `zzz-auction-hud` are documented here.
 
+## [0.3.0] - 2026-12-11
+
+### Added
+- **Standalone Mobile PWA (`docs/index.html` + `manifest.json` + `catalog_341.json`)**:
+  - Works offline directly in iOS Safari / Android Chrome (Add to Home Screen supported) with embedded 11 KB 341-item catalog, JS 1.25× $B^*$ solver, touch-painted 12×10 board, local browser Canvas HSV screenshot board parser, and localStorage income ledger + CSV export.
+  - Seamlessly switches to live PC HUD sync mode when opened from the PC LAN server (`:18765`).
+- **⚠️ High-Risk Autopilot / One-Dragon FSM (`src/zzz_auction/automation/`)**:
+  - Locked by default with prominent red high-risk warning banner and mandatory risk-acknowledgment gate + confirmation dialog before enabling real Win32 `SendInput` clicks.
+  - Ships with safe **Dry-Run simulation mode**, global **`F11` emergency stop**, **human mouse movement fail-safe**, **45ms pre-bid fuse**, and foreground-window guard.
+- **Area-Weighted Bootstrap Prior Calibrator (`calibrator.py` & `--calibrate-priors`)**:
+  - Converts observed per-match tile counts to item-count shares via `tile_share[r] / mean_tiles[r]` with 2000× match-level Bootstrap 90% confidence intervals.
+- **Early-Snipe VoI Advisor** (`early_snipe_advice`), **Static Frame Hash Cache** (reduces idle polling CPU load), and **Per-Match JSON Replay Store** (`user_data/replays/`).
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

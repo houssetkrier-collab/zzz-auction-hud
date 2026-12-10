@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "warning": "HIGH RISK: Real mouse automation may violate game Terms of Service and lead to account sanctions. Dry-run is enabled by default.",
+  "safety": {
+    "b_star_margin_ratio": 0.95,
+    "max_bids_per_match": 5,
+    "max_matches_per_session": 20,
+    "pre_bid_fuse_ms": 45,
+    "human_mouse_abort_px": 85,
+    "loop_interval_sec": 1.25
+  },
+  "buttons": {
+    "venue_public": [0.24, 0.52],
+    "venue_nouveau": [0.50, 0.52],
+    "venue_tycoon": [0.76, 0.52],
+    "start_match": [0.84, 0.88],
+    "confirm_ready": [0.50, 0.80],
+    "buy_clue": [0.80, 0.62],
+    "clue_continue": [0.85, 0.90],
+    "bid_small": [0.74, 0.84],
+    "bid_big": [0.86, 0.84],
+    "pass_bid": [0.64, 0.84],
+    "settlement_next": [0.84, 0.90]
+  }
+}

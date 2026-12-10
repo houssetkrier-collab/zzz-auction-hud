@@ -1,0 +1,728 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+<meta name="theme-color" content="#0d1015" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<link rel="manifest" href="./manifest.json" />
+<title>ZZZ 拍卖大亨 · 移动端助手</title>
+<style>
+  :root {
+    --bg:#0d1015; --card:#151a23; --inp:#1e2532; --bd:#263042;
+    --y:#f2d600; --c:#00d4ff; --g:#22c55e; --w:#f59e0b; --r:#ef4444;
+    --t:#f1f5f9; --m:#94a3b8;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body {
+    margin:0; padding:0 0 calc(68px + env(safe-area-inset-bottom));
+    background:var(--bg); color:var(--t);
+    font-family:"Microsoft YaHei UI",-apple-system,BlinkMacSystemFont,sans-serif;
+    user-select:none;
+  }
+  header {
+    position:sticky; top:0; z-index:20;
+    background:rgba(13,16,21,.94); backdrop-filter:blur(10px);
+    border-bottom:1px solid var(--bd);
+    padding:calc(10px + env(safe-area-inset-top)) 14px 10px;
+    display:flex; justify-content:space-between; align-items:center; gap:8px;
+  }
+  .brand { font-weight:800; font-size:15px; color:var(--y); letter-spacing:.3px; }
+  .pill {
+    font-size:11px; padding:5px 10px; border-radius:999px;
+    border:1px solid var(--bd); background:var(--inp); color:var(--c); font-weight:700;
+  }
+  .pill.on { background:#11301e; border-color:var(--g); color:var(--g); }
+  main { max-width:680px; margin:0 auto; padding:12px; }
+  .tab { display:none; }
+  .tab.active { display:block; }
+  .card {
+    background:var(--card); border:1px solid var(--bd);
+    border-radius:12px; padding:12px; margin-bottom:10px;
+  }
+  .kpis { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-bottom:10px; }
+  @media(min-width:520px){ .kpis { grid-template-columns:repeat(4,1fr); } }
+  .kpi { background:#10151e; border:1px solid var(--bd); border-radius:10px; padding:10px 8px; text-align:center; }
+  .kpi .lbl { font-size:11px; color:var(--m); }
+  .kpi .val { font-size:19px; font-weight:800; font-family:Consolas,ui-monospace,monospace; margin-top:4px; }
+  .rec { padding:10px 12px; border-radius:8px; font-size:13px; font-weight:700; line-height:1.45; margin-top:8px; }
+  .rec.BUY { background:#11301e; color:#4ade80; border:1px solid #166534; }
+  .rec.CAUTION { background:#33250b; color:#fbbf24; border:1px solid #92400e; }
+  .rec.PASS { background:#361217; color:#f87171; border:1px solid #991b1b; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
+  .seg { display:flex; gap:4px; background:#0a0d12; padding:3px; border-radius:8px; flex:1; }
+  .seg button {
+    flex:1; border:0; border-radius:6px; padding:8px 6px; font-size:12px; font-weight:700;
+    background:transparent; color:var(--m);
+  }
+  .seg button.active { background:var(--y); color:#0d1015; }
+  .inp-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; }
+  label.fld { display:flex; flex-direction:column; gap:4px; font-size:11px; color:var(--m); }
+  input, select {
+    width:100%; background:var(--inp); color:var(--t); border:1px solid var(--bd);
+    border-radius:8px; padding:9px 10px; font-size:13px; font-family:Consolas,sans-serif;
+  }
+  .btn {
+    border:0; border-radius:8px; padding:10px 12px; font-size:13px; font-weight:700;
+    background:var(--inp); color:var(--t); cursor:pointer; min-height:40px;
+  }
+  .btn.pri { background:var(--y); color:#0d1015; }
+  .btn.cyan { background:var(--c); color:#05070b; }
+  .btn.green { background:var(--g); color:#05070b; }
+  .btn.danger { background:#361217; color:#fca5a5; border:1px solid #991b1b; }
+  .palette { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; margin-bottom:8px; }
+  .brush {
+    border:2px solid transparent; border-radius:8px; padding:8px 2px;
+    font-size:11px; font-weight:800; text-align:center; color:#0d1015;
+  }
+  .brush.sel { border-color:#ffffff; transform:scale(1.04); }
+  .board {
+    display:grid; grid-template-columns:repeat(12,1fr); gap:2px;
+    background:#090c10; padding:6px; border-radius:10px; touch-action:none;
+  }
+  .cell {
+    aspect-ratio:1/1; border-radius:3px;
+    display:flex; align-items:center; justify-content:center;
+    font-size:9px; font-weight:800; font-family:Consolas,monospace;
+  }
+  .sub { font-size:12px; color:var(--m); line-height:1.5; }
+  .upload-preview { width:100%; border-radius:8px; border:1px solid var(--bd); margin-top:8px; display:none; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th, td { padding:7px 4px; border-bottom:1px solid var(--bd); text-align:center; }
+  th { color:var(--y); font-size:11px; }
+  nav.bottom {
+    position:fixed; left:0; right:0; bottom:0; z-index:30;
+    background:rgba(13,16,21,.96); backdrop-filter:blur(10px);
+    border-top:1px solid var(--bd);
+    display:grid; grid-template-columns:repeat(3,1fr);
+    padding:6px 8px calc(8px + env(safe-area-inset-bottom));
+  }
+  nav.bottom button {
+    border:0; background:transparent; color:var(--m);
+    font-size:12px; font-weight:700; padding:6px 4px; border-radius:8px;
+  }
+  nav.bottom button.active { color:var(--y); background:#181e29; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">⚡ ZZZ 拍卖大亨 · 移动端</div>
+  <button class="pill" id="btnSync" onclick="togglePcSync()">离线341图鉴</button>
+</header>
+
+<main>
+  <!-- TAB 1: VALUATION -->
+  <section class="tab active" id="tab-val">
+    <div class="card">
+      <div class="row">
+        <div class="seg" id="venueSeg">
+          <button data-v="public" onclick="setVenue('public')">大众场</button>
+          <button data-v="nouveau" onclick="setVenue('nouveau')">新贵场</button>
+          <button data-v="tycoon" class="active" onclick="setVenue('tycoon')">富豪场</button>
+        </div>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><div class="lbl">最优止损 B*(1.25×)</div><div class="val" id="kBstar" style="color:var(--c)">--</div></div>
+        <div class="kpi"><div class="lbl">保险价 P25</div><div class="val" id="kP25" style="color:var(--g)">--</div></div>
+        <div class="kpi"><div class="lbl">预期价 P50</div><div class="val" id="kP50" style="color:var(--y)">--</div></div>
+        <div class="kpi"><div class="lbl">400w/Z刺客</div><div class="val" id="kJp" style="color:#ff4d6d">--</div></div>
+      </div>
+      <div class="sub" id="kStats">加载 341 件全量图鉴中...</div>
+      <div class="sub" id="kSnipe" style="color:var(--c);margin-top:4px;"></div>
+      <div class="sub" id="kPlan" style="color:var(--y);margin-top:4px;font-weight:700;"></div>
+      <div class="rec CAUTION" id="kRec">请在「触屏盘面」点画格子或上传手机截图</div>
+      <div class="sub" id="kAutoBanner" style="display:none;margin-top:8px;padding:6px 8px;border-radius:6px;background:#361217;color:#fca5a5;"></div>
+    </div>
+
+    <div class="card">
+      <div class="inp-grid">
+        <label class="fld">当前出价(支持240万)
+          <input id="inBid" value="0" inputmode="text" onchange="recalc()" />
+        </label>
+        <label class="fld">已花线索费
+          <input id="inClueCost" value="0" inputmode="text" onchange="recalc()" />
+        </label>
+        <label class="fld">官方参考区间(如180万~620万)
+          <input id="inRef" placeholder="180万~620万" onchange="recalc()" />
+        </label>
+        <label class="fld">神级线索(Z=2 / 单格均价10万)
+          <input id="inClues" placeholder="Z=2, 单格均价10万" onchange="recalc()" />
+        </label>
+      </div>
+      <div class="row" style="margin-top:10px;margin-bottom:0;">
+        <button class="btn pri" style="flex:1" onclick="recalc()">⚡ 立即推演 (341图鉴)</button>
+        <button class="btn cyan" onclick="loadMobileDemo()">载入演练局</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: TOUCH BOARD + SCREENSHOT OCR -->
+  <section class="tab" id="tab-board">
+    <div class="card">
+      <div class="row" style="justify-content:space-between;">
+        <span class="sub" id="boardInfo">12×10 触屏盘面（选画笔后单指点/拖）</span>
+        <button class="btn danger" style="padding:5px 10px;min-height:30px;font-size:11px;" onclick="clearBoard()">清空</button>
+      </div>
+      <div class="palette" id="palette"></div>
+      <div class="board" id="boardGrid"></div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+        <strong style="font-size:13px;color:var(--c);">📷 手机截图本地自动识盘（无需电脑）</strong>
+        <label class="btn cyan" style="padding:6px 12px;min-height:32px;font-size:12px;">
+          选截图
+          <input type="file" accept="image/*" style="display:none" onchange="handleScreenshot(this)" />
+        </label>
+      </div>
+      <div class="sub">上传游戏内 12×10 盘面截图，微调下方红框对齐棋盘后点「识别棋盘」即可自动填充品质并估价。</div>
+      <div class="inp-grid" style="margin-top:8px;">
+        <label class="fld">左边界 % <input type="range" id="roiX" min="0" max="50" value="16" oninput="renderUploadPreview()" /></label>
+        <label class="fld">上边界 % <input type="range" id="roiY" min="0" max="50" value="21" oninput="renderUploadPreview()" /></label>
+        <label class="fld">宽度 % <input type="range" id="roiW" min="20" max="95" value="51" oninput="renderUploadPreview()" /></label>
+        <label class="fld">高度 % <input type="range" id="roiH" min="20" max="95" value="68" oninput="renderUploadPreview()" /></label>
+      </div>
+      <canvas id="shotCanvas" class="upload-preview"></canvas>
+      <button class="btn pri" id="btnParseShot" style="width:100%;margin-top:8px;display:none;" onclick="parseUploadedScreenshot()">🔍 识别红框内 12×10 棋盘</button>
+    </div>
+  </section>
+
+  <!-- TAB 3: MOBILE LEDGER -->
+  <section class="tab" id="tab-ledger">
+    <div class="card">
+      <div id="ledSum" style="font-weight:800;font-size:14px;color:var(--y);">累计净收益：0 | 对局：0</div>
+      <div class="inp-grid" style="margin-top:10px;">
+        <label class="fld">结算类型
+          <select id="ledOut">
+            <option value="WON">中标开箱</option>
+            <option value="PASS_REBATE">弃标吃25%返还</option>
+            <option value="PASS_ZERO">停手未返</option>
+          </select>
+        </label>
+        <label class="fld">实际开箱 / 返还额
+          <input id="ledVal" value="0" placeholder="如 320万" />
+        </label>
+      </div>
+      <div class="row" style="margin-top:10px;margin-bottom:0;">
+        <button class="btn green" style="flex:1" onclick="addLedger()">+ 记一笔战绩</button>
+        <button class="btn" onclick="exportCsv()">导出CSV</button>
+      </div>
+    </div>
+    <div class="card">
+      <table>
+        <thead><tr><th>场次</th><th>结果</th><th>出价</th><th>实得</th><th>净盈亏</th></tr></thead>
+        <tbody id="ledRows"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<nav class="bottom">
+  <button class="active" data-tab="val" onclick="switchTab('val')">⚡ 估价决策</button>
+  <button data-tab="board" onclick="switchTab('board')">🧩 触屏/识图</button>
+  <button data-tab="ledger" onclick="switchTab('ledger')">💰 收入账本</button>
+</nav>
+
+<script>
+const ROWS = 10, COLS = 12;
+const RARITIES = ['C','B','A','S','Z'];
+const COLORS = {EMPTY:'#1a1f29',UNKNOWN:'#cbd5e1',C:'#4ade80',B:'#38bdf8',A:'#c084fc',S:'#facc15',Z:'#ff4d6d'};
+const LABELS = {UNKNOWN:'?',C:'C绿',B:'B蓝',A:'A紫',S:'S金',Z:'Z红',EMPTY:'擦'};
+
+let catalog = null;
+let venue = 'tycoon';
+let brush = 'S';
+let painting = false;
+let pcSync = false;
+let pcTimer = null;
+let uploadedImg = null;
+let grid = Array.from({length:ROWS}, () => Array(COLS).fill('EMPTY'));
+let blockEvs = {};
+
+function fmt(v){
+  if(v===null||v===undefined||Number.isNaN(v)) return '--';
+  const s = v<0?'-':''; const a = Math.abs(v);
+  return a>=10000 ? s+(a/10000).toFixed(1)+'万' : s+Math.round(a);
+}
+function parseMoney(txt){
+  if(!txt) return 0;
+  const s = String(txt).replace(/[,，\s]/g,'').replace(/方/g,'万');
+  const m = s.match(/(\d+(?:\.\d+)?)([万wW千kK])?/);
+  if(!m) return 0;
+  let v = parseFloat(m[1]);
+  if(m[2]==='万'||m[2]==='w'||m[2]==='W') v *= 10000;
+  else if(m[2]==='千'||m[2]==='k'||m[2]==='K') v *= 1000;
+  return v;
+}
+function parseRange(txt){
+  if(!txt) return null;
+  const s = String(txt).replace(/[,，]/g,'').replace(/[～—–至到]/g,'~').replace(/方/g,'万');
+  const m = s.match(/(\d+(?:\.\d+)?)\s*([万wW千kK])?\s*[~\-]\s*(\d+(?:\.\d+)?)\s*([万wW千kK])?/);
+  if(!m) return null;
+  const v1 = parseMoney(m[1]+(m[2]||''));
+  const v2 = parseMoney(m[3]+(m[4]||''));
+  return v1<=v2 ? [v1,v2] : [v2,v1];
+}
+
+function switchTab(id){
+  document.querySelectorAll('.tab').forEach(el => el.classList.remove('active'));
+  document.getElementById('tab-'+id).classList.add('active');
+  document.querySelectorAll('nav.bottom button').forEach(b => b.classList.toggle('active', b.dataset.tab===id));
+}
+function setVenue(v){
+  venue = v;
+  document.querySelectorAll('#venueSeg button').forEach(b => b.classList.toggle('active', b.dataset.v===v));
+  if(!pcSync) recalc();
+}
+
+function initPalette(){
+  const p = document.getElementById('palette');
+  ['UNKNOWN','C','B','A','S','Z','EMPTY'].forEach(r => {
+    const b = document.createElement('button');
+    b.className = 'brush' + (r===brush?' sel':'');
+    b.style.background = COLORS[r];
+    if(r==='Z'||r==='A'||r==='B'||r==='EMPTY') b.style.color = '#fff';
+    b.textContent = LABELS[r];
+    b.onclick = () => {
+      brush = r;
+      document.querySelectorAll('.brush').forEach(x => x.classList.remove('sel'));
+      b.classList.add('sel');
+    };
+    p.appendChild(b);
+  });
+}
+
+function renderBoard(blocks=[]){
+  const el = document.getElementById('boardGrid');
+  el.innerHTML = '';
+  const centerTxt = {};
+  blocks.forEach(b => {
+    const cr = Math.floor(b.row + b.height/2);
+    const cc = Math.floor(b.col + b.width/2);
+    const ev = blockEvs[b.id];
+    centerTxt[cr+','+cc] = ev ? Math.round(ev/10000)+'w' : (b.rarity==='UNKNOWN'?'?':b.rarity);
+  });
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const rar = grid[r][c];
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.style.background = COLORS[rar];
+      cell.style.color = (rar==='Z'||rar==='A'||rar==='B') ? '#fff' : '#0d1015';
+      cell.textContent = centerTxt[r+','+c] || '';
+      cell.dataset.r = r; cell.dataset.c = c;
+      cell.addEventListener('pointerdown', e => {
+        if(pcSync) return;
+        painting = true;
+        grid[r][c] = brush;
+        recalc();
+      });
+      cell.addEventListener('pointerenter', e => {
+        if(painting && !pcSync){ grid[r][c] = brush; recalc(); }
+      });
+      el.appendChild(cell);
+    }
+  }
+  document.getElementById('boardInfo').textContent = `12×10 透视盘面 · 检出 ${blocks.length} 块`;
+}
+window.addEventListener('pointerup', () => painting = false);
+
+function extractBlocks(){
+  const vis = Array.from({length:ROWS}, () => Array(COLS).fill(false));
+  const blocks = [];
+  let id = 1;
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      if(vis[r][c] || grid[r][c]==='EMPTY') continue;
+      const rar = grid[r][c];
+      const q = [[r,c]]; vis[r][c] = true;
+      let minR=r,maxR=r,minC=c,maxC=c,area=0;
+      while(q.length){
+        const [cr,cc] = q.shift();
+        area++;
+        minR=Math.min(minR,cr); maxR=Math.max(maxR,cr);
+        minC=Math.min(minC,cc); maxC=Math.max(maxC,cc);
+        for(const [dr,dc] of [[0,1],[1,0],[0,-1],[-1,0]]){
+          const nr=cr+dr, nc=cc+dc;
+          if(nr>=0&&nr<ROWS&&nc>=0&&nc<COLS&&!vis[nr][nc]&&grid[nr][nc]===rar){
+            vis[nr][nc]=true; q.push([nr,nc]);
+          }
+        }
+      }
+      blocks.push({id:id++, row:minR, col:minC, width:maxC-minC+1, height:maxR-minR+1, rarity:rar, area});
+    }
+  }
+  return blocks;
+}
+
+function solveBStar(samples, rebate=0.25){
+  if(!samples.length) return 0;
+  let lo=0, hi=samples[samples.length-1];
+  for(let iter=0;iter<28;iter++){
+    const mid = 0.5*(lo+hi);
+    let sumEdge = 0;
+    for(let i=0;i<samples.length;i++){
+      const v = samples[i];
+      sumEdge += (v - mid) - rebate * (mid > v ? (mid - v) : 0);
+    }
+    if(sumEdge/samples.length >= 0) lo = mid; else hi = mid;
+  }
+  return lo;
+}
+
+function recalc(){
+  if(pcSync) return;
+  const blocks = extractBlocks();
+  if(!catalog || !blocks.length){
+    blockEvs = {};
+    renderBoard(blocks);
+    document.getElementById('kBstar').textContent='--';
+    document.getElementById('kP25').textContent='--';
+    document.getElementById('kP50').textContent='--';
+    document.getElementById('kJp').textContent='--';
+    document.getElementById('kRec').textContent='请在「触屏/识图」页涂画或上传截图';
+    return;
+  }
+
+  const vCfg = catalog.venues[venue];
+  const priors = vCfg.rarity_priors;
+  const refRng = parseRange(document.getElementById('inRef').value);
+  const clueRaw = document.getElementById('inClues').value || '';
+  const bid = parseMoney(document.getElementById('inBid').value);
+  const clueCost = parseMoney(document.getElementById('inClueCost').value);
+
+  // Parse Z=N and per-tile avg
+  const exactR = {};
+  const mZ = clueRaw.toUpperCase().match(/([CBASZ])\s*=\s*(\d+)/g);
+  if(mZ) mZ.forEach(t => { const p=t.split('='); exactR[p[0].trim()] = parseInt(p[1],10); });
+  let tileAvgRng = null;
+  if(/单格均价|格均价/.test(clueRaw)){
+    tileAvgRng = parseRange(clueRaw);
+    if(!tileAvgRng){ const s=parseMoney(clueRaw.replace(/.*均价/,'')); if(s>0) tileAvgRng=[s*0.92,s*1.08]; }
+  }
+
+  // Candidate pools per block & rarity
+  const pools = blocks.map(b => {
+    const map = {};
+    const validRs = [];
+    for(const r of RARITIES){
+      const exact = catalog.items.filter(it => it[0]===r && ((it[1]===b.width&&it[2]===b.height)||(it[1]===b.height&&it[2]===b.width)));
+      if(exact.length){ map[r] = exact.map(it => it[3]); validRs.push(r); }
+    }
+    if(!validRs.length){
+      for(const r of RARITIES){
+        const fallback = catalog.items.filter(it => it[0]===r);
+        map[r] = fallback.map(it => it[3]); validRs.push(r);
+      }
+    }
+    return {map, validRs: b.rarity==='UNKNOWN' ? validRs : [b.rarity]};
+  });
+
+  const N = 2500;
+  const totals = [];
+  const blkSums = blocks.map(() => 0);
+  let accCount = 0, jpCnt = 0, trapCnt = 0;
+  const totalTiles = blocks.reduce((s,b) => s+b.area, 0);
+
+  for(let s=0;s<N;s++){
+    let sum = 0, jp = false, trap = false;
+    const rCnt = {C:0,B:0,A:0,S:0,Z:0};
+    const vals = new Array(blocks.length);
+    for(let i=0;i<blocks.length;i++){
+      const {map, validRs} = pools[i];
+      let chosenR = validRs[0];
+      if(validRs.length > 1){
+        let wSum = 0;
+        for(const r of validRs) wSum += (priors[r]||0.05);
+        let u = Math.random() * wSum;
+        for(const r of validRs){ u -= (priors[r]||0.05); if(u<=0){ chosenR=r; break; } }
+      }
+      rCnt[chosenR]++;
+      const arr = map[chosenR] || catalog.items.filter(it=>it[0]===chosenR).map(it=>it[3]);
+      const price = arr[Math.floor(Math.random()*arr.length)] || 10000;
+      vals[i] = price;
+      sum += price;
+      if(chosenR==='Z' && price>=3800000) jp = true;
+      if(chosenR==='Z' && price<=300000) trap = true;
+    }
+    let ok = true;
+    if(refRng && (sum < refRng[0] || sum > refRng[1])) ok = false;
+    if(ok && tileAvgRng && (sum < tileAvgRng[0]*totalTiles || sum > tileAvgRng[1]*totalTiles)) ok = false;
+    if(ok){
+      for(const [rk, rv] of Object.entries(exactR)){ if(rCnt[rk] !== rv){ ok = false; break; } }
+    }
+    if(ok){
+      totals.push(sum);
+      for(let i=0;i<blocks.length;i++) blkSums[i] += vals[i];
+      if(jp) jpCnt++;
+      if(trap) trapCnt++;
+      accCount++;
+    }
+  }
+
+  if(accCount < 15){
+    // Fallback without strict filters
+    return recalcRelaxed(blocks, pools, priors, bid, clueCost);
+  }
+  totals.sort((a,b) => a-b);
+  const p10 = totals[Math.floor(accCount*0.10)];
+  const p25 = totals[Math.floor(accCount*0.25)];
+  const p50 = totals[Math.floor(accCount*0.50)];
+  const p90 = totals[Math.floor(accCount*0.90)];
+  const mean = totals.reduce((a,b)=>a+b,0)/accCount;
+  const bstar = solveBStar(totals, 0.25);
+  const profitProb = bid>0 ? totals.filter(v => v > bid+clueCost).length / accCount : 1;
+  const evNet = mean - bid - clueCost;
+
+  blockEvs = {};
+  blocks.forEach((b,i) => blockEvs[b.id] = blkSums[i]/accCount);
+  renderBoard(blocks);
+
+  applyResultUi({
+    bstar, p10, p25, p50, p90, mean, profitProb, evNet, accCount,
+    jpProb: jpCnt/accCount, trapProb: trapCnt/accCount, bid,
+    steps: vCfg.bid_steps || [500000, 2000000], blocks
+  });
+}
+
+function recalcRelaxed(blocks, pools, priors, bid, clueCost){
+  const N = 1200, totals = [], blkSums = blocks.map(()=>0);
+  let jpCnt=0, trapCnt=0;
+  for(let s=0;s<N;s++){
+    let sum=0, jp=false, trap=false;
+    for(let i=0;i<blocks.length;i++){
+      const {map, validRs} = pools[i];
+      const r = validRs[Math.floor(Math.random()*validRs.length)];
+      const arr = map[r] || [50000];
+      const p = arr[Math.floor(Math.random()*arr.length)];
+      blkSums[i]+=p; sum+=p;
+      if(r==='Z'&&p>=3800000) jp=true;
+      if(r==='Z'&&p<=300000) trap=true;
+    }
+    totals.push(sum); if(jp) jpCnt++; if(trap) trapCnt++;
+  }
+  totals.sort((a,b)=>a-b);
+  const mean = totals.reduce((a,b)=>a+b,0)/N;
+  blockEvs = {}; blocks.forEach((b,i)=>blockEvs[b.id]=blkSums[i]/N);
+  renderBoard(blocks);
+  applyResultUi({
+    bstar: solveBStar(totals,0.25), p10:totals[120], p25:totals[300], p50:totals[600], p90:totals[1080],
+    mean, profitProb: bid>0? totals.filter(v=>v>bid+clueCost).length/N : 1, evNet: mean-bid-clueCost,
+    accCount: N, jpProb: jpCnt/N, trapProb: trapCnt/N, bid, steps:[500000,2000000], blocks
+  });
+}
+
+function applyResultUi(r){
+  document.getElementById('kBstar').textContent = fmt(r.bstar);
+  document.getElementById('kP25').textContent = fmt(r.p25);
+  document.getElementById('kP50').textContent = fmt(r.p50);
+  document.getElementById('kJp').textContent = `${(r.jpProb*100).toFixed(0)}%/${(r.trapProb*100).toFixed(0)}%`;
+  document.getElementById('kStats').textContent = `P10~P90: ${fmt(r.p10)} ~ ${fmt(r.p90)} | 盈利概率 ${(r.profitProb*100).toFixed(1)}% | EV ${r.evNet>=0?'+':''}${fmt(r.evNet)} | 样本 ${r.accCount}`;
+  const gap = r.bstar - r.bid;
+  const [sm, bg] = r.steps;
+  document.getElementById('kPlan').textContent = gap > 0
+    ? `安全加价空间：${Math.floor(gap/bg)}×+${bg/10000}万 + ${Math.floor((gap%bg)/sm)}×+${sm/10000}万（上限 ${fmt(r.bstar)}）`
+    : `已超最优止损 ${fmt(-gap)}，建议弃标吃25%分红`;
+  const unkRatio = r.blocks.filter(b=>b.rarity==='UNKNOWN').length / Math.max(1, r.blocks.length);
+  document.getElementById('kSnipe').textContent = unkRatio <= 0.35 && r.bid <= r.bstar*0.8
+    ? '提前抢拍：✅ 信息已明朗，低于止损可考虑抢拍'
+    : '提前抢拍：⏳ 未知块偏多，建议先补线索再拍';
+  const rec = document.getElementById('kRec');
+  if(r.bid<=0 || r.bid <= Math.min(r.p25, r.bstar*0.85)){
+    rec.className='rec BUY'; rec.textContent=`强推跟拍：低于最优止损 B*(${fmt(r.bstar)})`;
+  } else if(r.bid <= r.bstar){
+    rec.className='rec CAUTION'; rec.textContent=`谨慎压哨：仍在 B*(${fmt(r.bstar)}) 范围内`;
+  } else {
+    rec.className='rec PASS'; rec.textContent=`果断弃标吃25%分红：已超最优止损 B*(${fmt(r.bstar)})`;
+  }
+}
+
+function clearBoard(){
+  grid = Array.from({length:ROWS}, () => Array(COLS).fill('EMPTY'));
+  recalc();
+}
+function loadMobileDemo(){
+  if(pcSync) togglePcSync();
+  clearBoard();
+  const demo = [[0,0,2,2,'Z'],[0,3,2,3,'S'],[0,6,2,2,'A'],[3,0,3,4,'UNKNOWN'],[3,5,2,2,'UNKNOWN'],[4,8,2,2,'S'],[7,4,2,2,'A']];
+  demo.forEach(([r0,c0,w,h,rar]) => { for(let r=r0;r<r0+h;r++) for(let c=c0;c<c0+w;c++) grid[r][c]=rar; });
+  document.getElementById('inBid').value = '240万';
+  document.getElementById('inClueCost').value = '12万';
+  document.getElementById('inRef').value = '180万~620万';
+  document.getElementById('inClues').value = 'Z=2';
+  recalc();
+}
+
+// --- Mobile Screenshot Canvas HSV Parser ---
+function handleScreenshot(input){
+  const file = input.files && input.files[0];
+  if(!file) return;
+  const img = new Image();
+  img.onload = () => {
+    uploadedImg = img;
+    document.getElementById('shotCanvas').style.display = 'block';
+    document.getElementById('btnParseShot').style.display = 'block';
+    renderUploadPreview();
+  };
+  img.src = URL.createObjectURL(file);
+}
+function getRoiNorm(){
+  return [
+    parseFloat(document.getElementById('roiX').value)/100,
+    parseFloat(document.getElementById('roiY').value)/100,
+    parseFloat(document.getElementById('roiW').value)/100,
+    parseFloat(document.getElementById('roiH').value)/100
+  ];
+}
+function renderUploadPreview(){
+  if(!uploadedImg) return;
+  const cv = document.getElementById('shotCanvas');
+  const maxW = 560;
+  const scale = Math.min(1, maxW / uploadedImg.width);
+  cv.width = Math.round(uploadedImg.width * scale);
+  cv.height = Math.round(uploadedImg.height * scale);
+  const ctx = cv.getContext('2d');
+  ctx.drawImage(uploadedImg, 0, 0, cv.width, cv.height);
+  const [rx,ry,rw,rh] = getRoiNorm();
+  const x=rx*cv.width, y=ry*cv.height, w=rw*cv.width, h=rh*cv.height;
+  ctx.strokeStyle = '#ff4d6d'; ctx.lineWidth = 2; ctx.strokeRect(x,y,w,h);
+  ctx.strokeStyle = 'rgba(74,222,128,0.65)'; ctx.lineWidth = 1;
+  for(let c=1;c<COLS;c++){ ctx.beginPath(); ctx.moveTo(x+c*w/COLS,y); ctx.lineTo(x+c*w/COLS,y+h); ctx.stroke(); }
+  for(let r=1;r<ROWS;r++){ ctx.beginPath(); ctx.moveTo(x,y+r*h/ROWS); ctx.lineTo(x+w,y+r*h/ROWS); ctx.stroke(); }
+}
+function rgbToHsv(r,g,b){
+  r/=255; g/=255; b/=255;
+  const mx=Math.max(r,g,b), mn=Math.min(r,g,b), d=mx-mn;
+  let h=0;
+  if(d>0){
+    if(mx===r) h=60*(((g-b)/d)%6);
+    else if(mx===g) h=60*((b-r)/d+2);
+    else h=60*((r-g)/d+4);
+  }
+  if(h<0) h+=360;
+  return [h/2, mx===0?0:(d/mx)*255, mx*255]; // OpenCV H[0..180], S/V[0..255]
+}
+function classifyHsv(h,s,v){
+  if(s>=95&&v>=85&&((h>=0&&h<=11)||(h>=166&&h<=180))) return 'Z';
+  if(s>=95&&v>=110&&h>=16&&h<=36) return 'S';
+  if(s>=65&&v>=70&&h>=126&&h<=158) return 'A';
+  if(s>=80&&v>=75&&h>=90&&h<=125) return 'B';
+  if(s>=75&&v>=70&&h>=42&&h<=85) return 'C';
+  if(s<=48&&v>=150) return 'UNKNOWN';
+  return 'EMPTY';
+}
+function parseUploadedScreenshot(){
+  if(!uploadedImg) return;
+  if(pcSync) togglePcSync();
+  const off = document.createElement('canvas');
+  off.width = uploadedImg.width; off.height = uploadedImg.height;
+  const ctx = off.getContext('2d');
+  ctx.drawImage(uploadedImg, 0, 0);
+  const [rx,ry,rw,rh] = getRoiNorm();
+  const bx=rx*off.width, by=ry*off.height, bw=rw*off.width, bh=rh*off.height;
+  const cw=bw/COLS, ch=bh/ROWS;
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const sx=Math.floor(bx+(c+0.3)*cw), sy=Math.floor(by+(r+0.3)*ch);
+      const sw=Math.max(2,Math.floor(cw*0.4)), sh=Math.max(2,Math.floor(ch*0.4));
+      const data = ctx.getImageData(sx,sy,sw,sh).data;
+      let sr=0,sg=0,sb=0,cnt=data.length/4;
+      for(let i=0;i<data.length;i+=4){ sr+=data[i]; sg+=data[i+1]; sb+=data[i+2]; }
+      const [h,s,v] = rgbToHsv(sr/cnt, sg/cnt, sb/cnt);
+      grid[r][c] = classifyHsv(h,s,v);
+    }
+  }
+  recalc();
+  switchTab('val');
+}
+
+// --- LAN PC HUD Live Sync ---
+function togglePcSync(){
+  pcSync = !pcSync;
+  const btn = document.getElementById('btnSync');
+  if(pcSync){
+    btn.classList.add('on'); btn.textContent = '📡 同步PC HUD中';
+    pullPcState();
+    pcTimer = setInterval(pullPcState, 1000);
+  } else {
+    btn.classList.remove('on'); btn.textContent = '离线341图鉴';
+    if(pcTimer){ clearInterval(pcTimer); pcTimer = null; }
+    recalc();
+  }
+}
+async function pullPcState(){
+  try{
+    const resp = await fetch('/api/state');
+    if(!resp.ok) throw new Error('no api');
+    const d = await resp.json();
+    if(d.grid && d.grid.length===ROWS) grid = d.grid;
+    blockEvs = {};
+    (d.blocks||[]).forEach(b => { if(b.ev) blockEvs[b.id] = b.ev; });
+    renderBoard(d.blocks||[]);
+    document.getElementById('kBstar').textContent = fmt(d.optimal_bid_cap);
+    document.getElementById('kP25').textContent = fmt(d.p25);
+    document.getElementById('kP50').textContent = fmt(d.p50);
+    document.getElementById('kJp').textContent = `${(d.jackpot_4m_prob*100).toFixed(0)}%/${(d.assassin_z_prob*100).toFixed(0)}%`;
+    document.getElementById('kStats').textContent = `[PC同步·${d.venue_label}·${d.character}] P10~P90: ${fmt(d.p10)}~${fmt(d.p90)} | 胜率 ${(d.profit_prob*100).toFixed(1)}%`;
+    document.getElementById('kPlan').textContent = d.bid_button_plan || '';
+    document.getElementById('kSnipe').textContent = d.early_snipe_advice || '';
+    const rec = document.getElementById('kRec');
+    rec.className = 'rec ' + (d.recommendation_level||'CAUTION');
+    rec.textContent = d.recommendation || '';
+    const ab = document.getElementById('kAutoBanner');
+    if(d.autopilot_status && d.autopilot_status.running){
+      ab.style.display = 'block';
+      ab.textContent = `🤖 一条龙状态 [${d.autopilot_status.mode}]：${d.autopilot_status.stage} · ${d.autopilot_status.last_action}`;
+    } else { ab.style.display = 'none'; }
+  }catch(e){
+    if(pcSync) togglePcSync();
+  }
+}
+
+// --- Mobile LocalStorage Ledger ---
+function loadLedger(){ try{ return JSON.parse(localStorage.getItem('zzz_m_ledger')||'[]'); }catch(e){ return []; } }
+function saveLedger(arr){ localStorage.setItem('zzz_m_ledger', JSON.stringify(arr)); }
+function addLedger(){
+  const arr = loadLedger();
+  const outcome = document.getElementById('ledOut').value;
+  const bid = parseMoney(document.getElementById('inBid').value);
+  const cc = parseMoney(document.getElementById('inClueCost').value);
+  const val = parseMoney(document.getElementById('ledVal').value);
+  const net = outcome==='WON' ? (val-bid-cc) : (outcome==='PASS_REBATE' ? (val-cc) : -cc);
+  arr.unshift({ts:new Date().toLocaleString(), venue, outcome, bid, val, net});
+  saveLedger(arr);
+  renderLedger();
+}
+function renderLedger(){
+  const arr = loadLedger();
+  const total = arr.reduce((s,x)=>s+x.net,0);
+  document.getElementById('ledSum').textContent = `累计净收益：${total>=0?'+':''}${fmt(total)} | 对局：${arr.length}`;
+  const tb = document.getElementById('ledRows'); tb.innerHTML = '';
+  const map = {WON:'中标', PASS_REBATE:'吃返还', PASS_ZERO:'停手'};
+  arr.slice(0,30).forEach(r => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${r.venue}</td><td>${map[r.outcome]||r.outcome}</td><td>${fmt(r.bid)}</td><td>${fmt(r.val)}</td><td style="color:${r.net>=0?'#4ade80':'#f87171'};font-weight:700;">${r.net>=0?'+':''}${fmt(r.net)}</td>`;
+    tb.appendChild(tr);
+  });
+}
+function exportCsv(){
+  const arr = loadLedger();
+  const lines = ['time,venue,outcome,bid,actual_or_rebate,net_profit', ...arr.map(r=>`${r.ts},${r.venue},${r.outcome},${r.bid},${r.val},${r.net}`)];
+  const blob = new Blob(['\uFEFF'+lines.join('\n')], {type:'text/csv;charset=utf-8;'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'zzz_mobile_ledger.csv'; a.click();
+}
+
+// Bootstrap
+initPalette();
+renderLedger();
+fetch('./catalog_341.json').then(r=>r.json()).then(d => {
+  catalog = d;
+  document.getElementById('kStats').textContent = `341 全量图鉴已就绪（离线可独立识图估价，或点右上角同步 PC HUD）`;
+  // Auto-detect if served from local PC HUD server
+  if(location.port === '18765') togglePcSync();
+  else renderBoard([]);
+});
+</script>
+</body>
+</html>

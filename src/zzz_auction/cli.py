@@ -8,9 +8,11 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import List, Optional
 
+from .calibrator import calibrate_tier_priors
 from .catalog import ItemCatalog
 from .engine import ValuationEngine
 from .models import Venue
+from .replay import MatchReplayStore
 from .vision.board_parser import BoardParser
 from .vision.capture import RoiConfig, imread_unicode
 from .vision.ocr_clues import (
@@ -112,7 +114,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--validate-catalog", type=Path, default=None, help="Validate an external JSON/CSV catalog file")
     ap.add_argument("--backtest", action="store_true", help="Run N-round strategy backtest on the 341-item catalog")
     ap.add_argument("--rounds", type=int, default=100, help="Number of rounds for --backtest")
+    ap.add_argument("--calibrate-priors", action="store_true", help="Run area-weighted Bootstrap prior calibration from replay logs")
     args = ap.parse_args(argv)
+
+    if args.calibrate_priors:
+        root_dir = Path(__file__).resolve().parents[2]
+        cat = ItemCatalog.load_default(catalog_path=args.catalog)
+        replays = MatchReplayStore(root_dir / "user_data" / "replays")
+        samples = replays.collect_tile_counts_for_venue(Venue(args.venue))
+        report = calibrate_tier_priors(cat, Venue(args.venue), samples)
+        print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
+        return 0
 
     if args.validate_catalog is not None:
         cat = ItemCatalog.load_default()

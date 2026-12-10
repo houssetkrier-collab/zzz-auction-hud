@@ -25,8 +25,20 @@ class BoardParser:
 
     def __init__(self, roi: RoiConfig) -> None:
         self.roi = roi
+        self._last_frame_sig: bytes | None = None
+        self._last_result: BoardParseResult | None = None
 
-    def parse_image(self, board_bgr: np.ndarray) -> BoardParseResult:
+    @staticmethod
+    def _frame_signature(board_bgr: np.ndarray) -> bytes:
+        """Fast 32x24 quantized thumbnail hash to skip redundant parsing on static frames."""
+        small = cv2.resize(board_bgr, (32, 24), interpolation=cv2.INTER_AREA)
+        return (small // 16).tobytes()
+
+    def parse_image(self, board_bgr: np.ndarray, use_cache: bool = True) -> BoardParseResult:
+        if use_cache and board_bgr is not None and board_bgr.size > 0:
+            sig = self._frame_signature(board_bgr)
+            if sig == self._last_frame_sig and self._last_result is not None:
+                return self._last_result
         rows = self.roi.board_rows
         cols = self.roi.board_cols
         h_img, w_img = board_bgr.shape[:2]
@@ -65,7 +77,11 @@ class BoardParser:
                 conf[r][c] = score
 
         blocks = self._group_blocks(grid, lab_img, cell_lab_means, cell_w, cell_h)
-        return BoardParseResult(grid=grid, blocks=blocks, cell_confidences=conf)
+        res = BoardParseResult(grid=grid, blocks=blocks, cell_confidences=conf)
+        if use_cache and board_bgr is not None and board_bgr.size > 0:
+            self._last_frame_sig = self._frame_signature(board_bgr)
+            self._last_result = res
+        return res
 
     @staticmethod
     def _classify_patch(patch_hsv: np.ndarray, thresholds: Dict) -> Tuple[Rarity, float]:

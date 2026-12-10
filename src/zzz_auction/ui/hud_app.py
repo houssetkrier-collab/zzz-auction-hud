@@ -10,6 +10,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..automation import AutopilotController, AutopilotMode
+from ..calibrator import calibrate_tier_priors
 from ..catalog import ItemCatalog
 from ..engine import ValuationEngine
 from ..hotkeys import GlobalHotkeyManager, load_hotkey_config
@@ -25,6 +27,7 @@ from ..models import (
     ValuationResult,
     Venue,
 )
+from ..replay import MatchReplayStore
 from ..vision.board_parser import BoardParseResult, BoardParser, draw_debug_overlay, render_synthetic_board
 from ..vision.capture import RoiConfig, ScreenCapturer, imread_unicode
 from ..vision.ocr_clues import (
@@ -101,8 +104,15 @@ class ZzzAuctionHudApp:
         self.parser = BoardParser(self.roi)
         self.ocr = ClueOcrReader()
         self.ledger = IncomeLedger(self.root_dir / "user_data" / "ledger.sqlite3")
+        self.replays = MatchReplayStore(self.root_dir / "user_data" / "replays")
         self.hotkey_cfg = load_hotkey_config(self.root_dir / "config" / "hud_config.json")
         self.web_mirror = LanWebMirror(self._export_mirror_state, port=18765)
+        self.autopilot = AutopilotController(
+            capturer=self.capturer,
+            evaluate_fn=lambda: self.last_result,
+            venue_fn=lambda: Venue(self.var_venue.get()),
+            on_log=self._on_autopilot_log,
+        )
 
         self.rows = self.roi.board_rows
         self.cols = self.roi.board_cols
@@ -170,6 +180,12 @@ class ZzzAuctionHudApp:
         self.var_cal_rarity = tk.StringVar(value="S")
         self.var_cal_area = tk.StringVar(value="4")
         self.var_cal_price = tk.StringVar(value="")
+        # High-risk autopilot vars
+        self.var_auto_risk_ok = tk.BooleanVar(value=False)
+        self.var_auto_mode = tk.StringVar(value=AutopilotMode.DRY_RUN.value)
+        self.var_auto_margin = tk.StringVar(value="0.95")
+        self.var_auto_max_bids = tk.StringVar(value="5")
+        self.var_auto_max_matches = tk.StringVar(value="20")
 
     def _build_ui(self) -> None:
         outer = tk.Frame(self.root, bg=BG_MAIN, highlightbackground=ACCENT_YELLOW, highlightthickness=1)
@@ -287,16 +303,29 @@ class ZzzAuctionHudApp:
 
         self.btn_tab_ledger = tk.Button(
             tab_bar,
-            text="💰 账本 & 回测",
+            text="💰 账本",
             bg=BG_INPUT,
             fg=TEXT_PRIMARY,
             bd=0,
             font=("Microsoft YaHei UI", 9),
-            padx=10,
+            padx=9,
             pady=3,
             command=lambda: self._switch_tab("ledger"),
         )
-        self.btn_tab_ledger.pack(side=tk.LEFT)
+        self.btn_tab_ledger.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.btn_tab_auto = tk.Button(
+            tab_bar,
+            text="⚠️ 一条龙",
+            bg="#361217",
+            fg="#FCA5A5",
+            bd=0,
+            font=("Microsoft YaHei UI", 9, "bold"),
+            padx=9,
+            pady=3,
+            command=lambda: self._switch_tab("auto"),
+        )
+        self.btn_tab_auto.pack(side=tk.LEFT)
 
         tk.Label(tab_bar, text="透明", bg="#111620", fg=TEXT_MUTED, font=("Microsoft YaHei UI", 8)).pack(
             side=tk.RIGHT, padx=(4, 2)
@@ -318,8 +347,10 @@ class ZzzAuctionHudApp:
 
         self.page_hud = tk.Frame(self.body, bg=BG_MAIN, padx=8, pady=6)
         self.page_ledger = tk.Frame(self.body, bg=BG_MAIN, padx=8, pady=6)
+        self.page_auto = tk.Frame(self.body, bg=BG_MAIN, padx=8, pady=6)
         self._build_hud_page(self.page_hud)
         self._build_ledger_page(self.page_ledger)
+        self._build_autopilot_page(self.page_auto)
         self.page_hud.pack(fill=tk.BOTH, expand=True)
 
         tk.Label(
@@ -457,7 +488,17 @@ class ZzzAuctionHudApp:
             font=("Microsoft YaHei UI", 8, "bold"),
             anchor="w",
         )
-        self.lbl_bid_plan.pack(fill=tk.X, pady=(0, 3))
+        self.lbl_bid_plan.pack(fill=tk.X, pady=(0, 2))
+
+        self.lbl_early_snipe = tk.Label(
+            kpi_frame,
+            text="",
+            bg=BG_CARD,
+            fg=ACCENT_CYAN,
+            font=("Microsoft YaHei UI", 8),
+            anchor="w",
+        )
+        self.lbl_early_snipe.pack(fill=tk.X, pady=(0, 2))
 
         ev_row = tk.Frame(kpi_frame, bg="#10151E", padx=6, pady=4)
         ev_row.pack(fill=tk.X, pady=(1, 4))
@@ -721,10 +762,11 @@ class ZzzAuctionHudApp:
         act.pack(fill=tk.X)
         for txt, cmd in (
             ("100局回测", self._run_backtest_popup),
+            ("存复盘", self._save_replay_snapshot),
+            ("先验校准", self._run_prior_calibration_popup),
             ("导出CSV", self._export_csv),
-            ("导出JSON", self._export_json),
             ("导入图鉴", self._import_catalog),
-            ("删除选中", self._delete_selected_match),
+            ("删除", self._delete_selected_match),
         ):
             tk.Button(
                 act,
@@ -732,13 +774,144 @@ class ZzzAuctionHudApp:
                 bg=BG_INPUT,
                 fg=ACCENT_YELLOW if txt == "100局回测" else TEXT_PRIMARY,
                 bd=0,
-                padx=7,
+                padx=6,
                 pady=3,
                 font=("Microsoft YaHei UI", 8, "bold" if txt == "100局回测" else "normal"),
                 command=cmd,
-            ).pack(side=tk.LEFT, padx=(0, 4))
+            ).pack(side=tk.LEFT, padx=(0, 3))
 
         self._refresh_ledger_view()
+
+    def _build_autopilot_page(self, parent: tk.Frame) -> None:
+        # Prominent RED high-risk warning banner
+        warn_box = tk.Frame(
+            parent,
+            bg="#3B0A10",
+            highlightbackground="#FF3B5C",
+            highlightthickness=2,
+            padx=10,
+            pady=8,
+        )
+        warn_box.pack(fill=tk.X, pady=(0, 8))
+        tk.Label(
+            warn_box,
+            text="⚠️ 红色高风险警告：实验性全自动挂机 / 一条龙模块",
+            bg="#3B0A10",
+            fg="#FF4D6D",
+            font=("Microsoft YaHei UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X)
+        tk.Label(
+            warn_box,
+            text=(
+                "1. 真实点击模式会通过 Win32 SendInput 发送前台鼠标点击，可能违反游戏用户协议并触发风控/封号！\n"
+                "2. 本模块默认锁定在安全的 Dry-Run 模拟演练模式；仅限技术研究，启用真实点击即代表风险完全自担。\n"
+                "3. 内置四重保险：全局 F11 毫秒急停、人工移鼠标自动交权、45ms 出价熔断、非前台自动暂停。"
+            ),
+            bg="#3B0A10",
+            fg="#FECDD3",
+            font=("Microsoft YaHei UI", 8),
+            justify="left",
+            wraplength=400,
+            anchor="w",
+        ).pack(fill=tk.X, pady=(4, 0))
+
+        ctrl_card = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER_SUBTLE, highlightthickness=1, padx=8, pady=8)
+        ctrl_card.pack(fill=tk.X, pady=(0, 8))
+
+        tk.Checkbutton(
+            ctrl_card,
+            text="我已阅读上方红色风险警告，自愿承担一切账号风控后果",
+            variable=self.var_auto_risk_ok,
+            bg=BG_CARD,
+            fg="#FCA5A5",
+            selectcolor="#3B0A10",
+            activebackground=BG_CARD,
+            activeforeground="#FF4D6D",
+            font=("Microsoft YaHei UI", 8, "bold"),
+            anchor="w",
+        ).pack(fill=tk.X, pady=(0, 6))
+
+        mode_row = tk.Frame(ctrl_card, bg=BG_CARD)
+        mode_row.pack(fill=tk.X, pady=(0, 6))
+        tk.Radiobutton(
+            mode_row,
+            text="🟢 Dry-Run 演练（安全，不发真实点击）",
+            value=AutopilotMode.DRY_RUN.value,
+            variable=self.var_auto_mode,
+            bg=BG_CARD,
+            fg=STATUS_BUY,
+            selectcolor=BG_INPUT,
+            activebackground=BG_CARD,
+            font=("Microsoft YaHei UI", 8, "bold"),
+        ).pack(anchor="w")
+        tk.Radiobutton(
+            mode_row,
+            text="🔴 真实一条龙托管（高风险，需勾选上方确认）",
+            value=AutopilotMode.LIVE_AUTO.value,
+            variable=self.var_auto_mode,
+            bg=BG_CARD,
+            fg="#FF4D6D",
+            selectcolor="#3B0A10",
+            activebackground=BG_CARD,
+            font=("Microsoft YaHei UI", 8, "bold"),
+        ).pack(anchor="w")
+
+        prm = tk.Frame(ctrl_card, bg=BG_CARD)
+        prm.pack(fill=tk.X, pady=(2, 8))
+        self._make_inline_input(prm, "止损系数×B*", self.var_auto_margin, width=5)
+        self._make_inline_input(prm, "单局弹药", self.var_auto_max_bids, width=4)
+        self._make_inline_input(prm, "最多局数", self.var_auto_max_matches, width=4)
+
+        btn_row = tk.Frame(ctrl_card, bg=BG_CARD)
+        btn_row.pack(fill=tk.X)
+        tk.Button(
+            btn_row,
+            text="▶ 启动一条龙 / 演练",
+            bg=ACCENT_YELLOW,
+            fg="#0D1015",
+            bd=0,
+            font=("Microsoft YaHei UI", 9, "bold"),
+            padx=12,
+            pady=6,
+            command=self._start_autopilot,
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+
+        tk.Button(
+            btn_row,
+            text="⛔ 紧急急停 (F11)",
+            bg="#DC2626",
+            fg="#FFFFFF",
+            bd=0,
+            font=("Microsoft YaHei UI", 9, "bold"),
+            padx=12,
+            pady=6,
+            command=self._emergency_stop_autopilot,
+        ).pack(side=tk.RIGHT, fill=tk.X, expand=True)
+
+        log_card = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER_SUBTLE, highlightthickness=1, padx=8, pady=6)
+        log_card.pack(fill=tk.BOTH, expand=True)
+        self.lbl_auto_stage = tk.Label(
+            log_card,
+            text="状态：IDLE（默认锁定） | 按钮坐标见 data/default_autopilot.json",
+            bg=BG_CARD,
+            fg=ACCENT_CYAN,
+            font=("Microsoft YaHei UI", 8, "bold"),
+            anchor="w",
+        )
+        self.lbl_auto_stage.pack(fill=tk.X, pady=(0, 4))
+
+        self.txt_auto_log = tk.Text(
+            log_card,
+            bg="#0A0D12",
+            fg="#CBD5E1",
+            font=("Consolas", 8),
+            bd=0,
+            height=15,
+            state=tk.DISABLED,
+            wrap=tk.WORD,
+        )
+        self.txt_auto_log.pack(fill=tk.BOTH, expand=True)
 
     def _make_kpi_box(self, parent: tk.Frame, title: str, initial: str, color: str) -> tk.Label:
         box = tk.Frame(parent, bg="#10151E", padx=4, pady=4)
@@ -771,6 +944,7 @@ class ZzzAuctionHudApp:
         self.hotkeys.register(2, "click_through", self.hotkey_cfg["click_through"], lambda: self.root.after(0, self.toggle_click_through))
         self.hotkeys.register(3, "capture_now", self.hotkey_cfg["capture_now"], lambda: self.root.after(0, self.capture_and_evaluate))
         self.hotkeys.register(4, "calibrate_roi", self.hotkey_cfg["calibrate_roi"], lambda: self.root.after(0, self.open_calibrator))
+        self.hotkeys.register(5, "emergency_stop", self.hotkey_cfg["emergency_stop"], lambda: self.root.after(0, self._emergency_stop_autopilot))
         status = self.hotkeys.start()
         conflicts = [k for k, ok in status.items() if not ok]
         if conflicts:
@@ -798,17 +972,22 @@ class ZzzAuctionHudApp:
         self.root.attributes("-alpha", float(self.var_alpha.get()))
 
     def _switch_tab(self, name: str) -> None:
+        for pg in (self.page_hud, self.page_ledger, self.page_auto):
+            pg.pack_forget()
+        self.btn_tab_hud.configure(bg=BG_INPUT, fg=TEXT_PRIMARY, font=("Microsoft YaHei UI", 9))
+        self.btn_tab_ledger.configure(bg=BG_INPUT, fg=TEXT_PRIMARY, font=("Microsoft YaHei UI", 9))
+        self.btn_tab_auto.configure(bg="#361217", fg="#FCA5A5", font=("Microsoft YaHei UI", 9, "bold"))
+
         if name == "hud":
-            self.page_ledger.pack_forget()
             self.page_hud.pack(fill=tk.BOTH, expand=True)
             self.btn_tab_hud.configure(bg=ACCENT_YELLOW, fg="#0D1015", font=("Microsoft YaHei UI", 9, "bold"))
-            self.btn_tab_ledger.configure(bg=BG_INPUT, fg=TEXT_PRIMARY, font=("Microsoft YaHei UI", 9))
-        else:
-            self.page_hud.pack_forget()
+        elif name == "ledger":
             self.page_ledger.pack(fill=tk.BOTH, expand=True)
             self.btn_tab_ledger.configure(bg=ACCENT_YELLOW, fg="#0D1015", font=("Microsoft YaHei UI", 9, "bold"))
-            self.btn_tab_hud.configure(bg=BG_INPUT, fg=TEXT_PRIMARY, font=("Microsoft YaHei UI", 9))
             self._refresh_ledger_view()
+        else:
+            self.page_auto.pack(fill=tk.BOTH, expand=True)
+            self.btn_tab_auto.configure(bg="#DC2626", fg="#FFFFFF", font=("Microsoft YaHei UI", 9, "bold"))
 
     def toggle_visibility(self) -> None:
         self.hidden_mode = not self.hidden_mode
@@ -1130,6 +1309,7 @@ class ZzzAuctionHudApp:
             text=f"P10~P90: {fmt_coin(res.p10)} ~ {fmt_coin(res.p90)} | 均值: {fmt_coin(res.mean)} | 样本: {res.accepted_samples}"
         )
         self.lbl_bid_plan.configure(text=res.bid_button_plan)
+        self.lbl_early_snipe.configure(text=res.early_snipe_advice)
 
         prob_color = STATUS_BUY if res.profit_prob >= 0.65 else (STATUS_CAUTION if res.profit_prob >= 0.45 else STATUS_PASS)
         self.lbl_profit_prob.configure(text=f"盈利概率: {res.profit_prob * 100:.1f}%", fg=prob_color)
@@ -1179,8 +1359,15 @@ class ZzzAuctionHudApp:
             "expected_net_profit": res.expected_net_profit if res else 0.0,
             "accepted_samples": res.accepted_samples if res else 0,
             "bid_button_plan": res.bid_button_plan if res else "",
+            "early_snipe_advice": res.early_snipe_advice if res else "",
             "recommendation": res.recommendation if res else "",
             "recommendation_level": res.recommendation_level if res else "CAUTION",
+            "autopilot_status": {
+                "running": self.autopilot.status.running,
+                "mode": self.autopilot.status.mode,
+                "stage": self.autopilot.status.stage,
+                "last_action": self.autopilot.status.last_action,
+            },
             "grid": [[cell.value for cell in row] for row in self.grid],
             "blocks": [
                 {
@@ -1371,8 +1558,92 @@ class ZzzAuctionHudApp:
         except Exception as exc:
             messagebox.showerror("导入失败", str(exc))
 
+    def _save_replay_snapshot(self) -> None:
+        constraints, _ = self._build_constraints_from_ui()
+        actual = parse_single_price(self.var_led_actual.get()) or None
+        fp = self.replays.save_replay(
+            venue=Venue(self.var_venue.get()),
+            character=self.var_character.get(),
+            grid=self.grid,
+            blocks=self.blocks,
+            constraints=constraints,
+            result=self.last_result,
+            actual_value=actual,
+            outcome=self.var_led_outcome.get(),
+        )
+        self.var_status.set(f"已保存复盘快照：{fp.name}")
+
+    def _run_prior_calibration_popup(self) -> None:
+        venue = Venue(self.var_venue.get())
+        samples = self.replays.collect_tile_counts_for_venue(venue)
+        report = calibrate_tier_priors(self.catalog, venue, samples, n_bootstrap=1000)
+        lines = [f"【{VENUE_LABELS[venue]} · 面积换算实战先验反推（Bootstrap 90% CI）】", report.reliability_label, ""]
+        for row in report.rows:
+            lines.append(
+                f"{row.rarity.value}级 | 当前:{row.prior_item_share*100:4.1f}% → 校准:{row.calibrated_item_share*100:4.1f}% "
+                f"[{row.ci90_low*100:4.1f}~{row.ci90_high*100:4.1f}%] | 格数偏差:{row.tile_bias_pct:+4.1f}%"
+            )
+        if not report.rows:
+            lines.append("请先在几局结算后点「存复盘」积累棋盘样本，即可自动反推真实掉落概率。")
+        messagebox.showinfo("实战先验校准器", "\n".join(lines))
+
+    def _start_autopilot(self) -> None:
+        try:
+            self.autopilot.config.b_star_margin_ratio = max(0.5, min(1.15, float(self.var_auto_margin.get())))
+            self.autopilot.config.max_bids_per_match = max(1, min(10, int(self.var_auto_max_bids.get())))
+            self.autopilot.config.max_matches_per_session = max(1, min(200, int(self.var_auto_max_matches.get())))
+            mode = AutopilotMode(self.var_auto_mode.get())
+            if mode == AutopilotMode.LIVE_AUTO:
+                if not self.var_auto_risk_ok.get():
+                    messagebox.showwarning("未确认风险", "请先勾选红色高风险免责确认框，再启用真实一条龙模式！")
+                    return
+                confirm = messagebox.askyesno(
+                    "⚠️ 最后确认：启用高风险真实点击",
+                    "即将启动【真实一条龙托管模式】，脚本会在游戏窗口前台发送鼠标点击。\n\n"
+                    "• 随时按 F11 或大幅移动鼠标可立即急停\n"
+                    "• 请确认已知晓账号风控风险并自行承担后果\n\n确定要启动吗？",
+                )
+                if not confirm:
+                    return
+            self.autopilot.start(mode=mode, risk_acknowledged=bool(self.var_auto_risk_ok.get()))
+            self.lbl_auto_stage.configure(
+                text=f"状态：运行中 [{mode.value}] | 按 F11 随时急停",
+                fg="#FF4D6D" if mode == AutopilotMode.LIVE_AUTO else STATUS_BUY,
+            )
+            self._update_mirror_snapshot()
+        except Exception as exc:
+            messagebox.showerror("启动失败", str(exc))
+
+    def _emergency_stop_autopilot(self) -> None:
+        self.autopilot.emergency_stop("触发急停(F11)")
+        if hasattr(self, "lbl_auto_stage"):
+            self.lbl_auto_stage.configure(text="状态：⛔ 已急停 (F11)", fg="#FF4D6D")
+        self.var_status.set("⛔ 一条龙已急停（F11）")
+        if self.last_result is not None:
+            self._update_mirror_snapshot()
+
+    def _on_autopilot_log(self, line: str) -> None:
+        def _append() -> None:
+            if not hasattr(self, "txt_auto_log"):
+                return
+            self.txt_auto_log.configure(state=tk.NORMAL)
+            self.txt_auto_log.insert(tk.END, line + "\n")
+            self.txt_auto_log.see(tk.END)
+            self.txt_auto_log.configure(state=tk.DISABLED)
+            self.lbl_auto_stage.configure(
+                text=f"状态：{self.autopilot.status.stage} [{self.autopilot.status.mode}] | 弹药:{self.autopilot.status.bids_this_match}/{self.autopilot.config.max_bids_per_match}"
+            )
+            if self.last_result is not None:
+                self._update_mirror_snapshot()
+
+        try:
+            self.root.after(0, _append)
+        except Exception:
+            pass
+
     def _on_close(self) -> None:
         self.auto_poll = False
+        self.autopilot.emergency_stop("HUD窗口关闭")
         self.web_mirror.stop()
         self.hotkeys.stop()
         self.root.destroy()

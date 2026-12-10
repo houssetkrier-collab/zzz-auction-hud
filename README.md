@@ -1,30 +1,39 @@
-# ZZZ Auction HUD (`zzz-auction-hud`) v0.2.0
+# ZZZ Auction HUD (`zzz-auction-hud`) v0.3.0
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-F2D600.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-38BDF8.svg)](pyproject.toml)
 [![CI](https://github.com/houssetkrier-collab/zzz-auction-hud/actions/workflows/ci.yml/badge.svg)](https://github.com/houssetkrier-collab/zzz-auction-hud/actions/workflows/ci.yml)
+[![Mobile PWA](https://img.shields.io/badge/Mobile%20PWA-Ready-22C55E.svg)](https://houssetkrier-collab.github.io/zzz-auction-hud/)
 
-面向《绝区零》（Zenless Zone Zero）3.4「迷宫诡域：拍卖大亨」的 **PC 端外部只读估值 HUD、1.25× 博弈决策终端、局域网副屏透视控制台与 SQLite 收入账本**。
+面向《绝区零》（Zenless Zone Zero）3.4「迷宫诡域：拍卖大亨」的 **PC 端外部估值 HUD、独立移动端 PWA 助手、1.25× 博弈决策引擎、实战先验反推校准器与 SQLite 收入账本**（含默认锁定的实验性全自动托管模块）。
 
-> **100% 纯外部只读无侵入 & 纯血 MIT 开源**：仅通过屏幕视觉识别与概率博弈建模辅助决策和记账；**不读取游戏内存、不注入进程、不自动点击抢拍、不含任何游戏解包图片/图标素材**。
+> [!CAUTION]
+> **🔴 高风险自动化红线警告**
+> - 本项目默认的 **HUD 估价 / 识图 / 记账 / 移动端 PWA** 均为 **100% 只读无侵入**（不读内存、不注入、不发点击）。
+> - `v0.3.0` 新增的 **「⚠️ 一条龙 / 全自动托管」** 模块属于**高风险实验功能**：开启真实点击模式会通过 Win32 `SendInput` 发送前台鼠标点击，**可能违反游戏用户协议并导致账号风控或封禁**！
+> - 该模块**默认完全锁定**在安全演练模式（`Dry-Run`，不发任何点击），必须手动勾选免责确认并二次弹窗确认才可解锁；内置 **`F11` 全局急停、人工移鼠标自动交权、45ms 出价熔断、非前台自动暂停** 四重保险。启用即代表风险完全由使用者本人承担。
 
 ---
 
-## v0.2.0 核心亮点（集齐各家精华）
+## v0.3.0 全新特性
 
-- **341 件全量纯数值图鉴 + 自动结构铁律**
-  - 内置 341 件真实藏品数值表（300 ~ 400 万，6 大品类：`音像文件 / 收藏纪念 / 珠宝饰品 / 战术装备 / 日用服饰 / 工业物资`），自动执行结构过滤（如 `3×4 / 4×3` 必为 Z/S、`3×3` 零 Z 级）。
-- **1.25× 非对称超价返还博弈最优止损上限 $B^*$**
-  - 针对官方「对手溢价获拍分红 25%」机制，二分精确求解 $\mathbb{E}[V - B^*] - 0.25\,\mathbb{E}[\max(0, B^* - V)] \ge 0$，直接给出 **最优止损上限 $B^*$**、**保险 P25**、**预期 P50**、**400 万头奖概率 / 20 万 Z 级刺客概率**，并自动换算场馆 **`+50万 / +200万`** 加价按钮按法。
-- **神级线索解析 + OCR 误读修正 + 一致性闸门**
-  - 支持「单格均价 / 格均价」「最高品质为 S 级」「Z 级总占格」「S 级总价值」「排除工业物资」等高价值线索；内置 `方→万`、`O→0`、`2级→Z级`、`5级→S级` OCR 稳定纠错与冲突拦截闸门。
-- **12×10 X-Ray 透视盘面 + 12 位角色联动 + 手机/副屏局域网控制台**
-  - 盘面每块直接标注**后验条件期望均价**（如 `Z 128w`、`? 42w`）；支持 12 位角色机制联动提示；点击标题栏 **「副屏」** 即可启动零依赖局域网网页控制台，手机/平板同 Wi-Fi 打开实时查看透视盘面。
-- **防录屏/防自拍隐身（`WDA_EXCLUDEFROMCAPTURE`）+ 可自定义全局热键**
-  - 默认开启系统级防截屏隐身：即使 HUD 直接盖在棋盘上，按 `F9` 识图也绝不会拍到自己！
-  - 全局热键支持在 `config/hud_config.json` 自定义（默认 `F7` 隐显 / `F8` 鼠标穿透 / `F9` 识图 / `F10` ROI 校准），启动时真实检测系统热键冲突。
-- **SQLite 收入账本 + 盈亏趋势柱状图 + 100 局策略回测 + 经验贝叶斯自校准**
-  - 一键跑 100 局四人博弈回测，直观对比「1.25× 博弈最优 $B^*$ vs 保守 P25 vs 激进 P62.5」的真实场均净利。
+- **📱 真正可用的移动端 PWA 助手（离线独立 + 局域网同步双模）**
+  - 在线移动端入口（GitHub Pages）：https://houssetkrier-collab.github.io/zzz-auction-hud/
+  - 支持 iOS Safari / Android Chrome「添加到主屏幕」全屏运行；
+  - 内置 11 KB 精简 **341 全图鉴数值表** + 手机相册上传游戏截图直接 `<canvas>` HSV 自动识盘 + 单指涂抹 12×10 棋盘 + 1.25× $B^*$ 求解 + 手机本地账本与 CSV 导出；
+  - 从 PC 端局域网地址（`http://<LAN-IP>:18765`）打开时自动切换为实时同步副屏！
+- **🧮 融入 `Wuwang777` & `kinggod899` 工程与统计精华**
+  - **静态帧哈希缓存**：自动轮询时棋盘画面无变化直接复用缓存，大幅降低 CPU 占用；
+  - **提前抢拍值不值（VoI）量化评估**：综合分布收敛度 CV、头奖概率与最优止损 $B^*$ 提示是否适合提前抢拍；
+  - **面积换算实战先验反推校准器（Bootstrap 90% CI）**：按 `件数占比 ∝ 格数占比 / 品质平均格数` 从复盘快照自动反推真实掉落概率并给出 90% 置信区间（CLI `--calibrate-priors` 或 HUD 账本页点「先验校准」）；
+  - **轻量 JSON 对局复盘日志**：自动将棋盘格局、线索与估值误差按日期归档至 `user_data/replays/YYYYMMDD/`。
+- **🤖 带红色警告的一条龙自动化引擎（默认锁定）**
+  - 7 阶段有限状态机（选场次/匹配 → 准备 → 线索 → 按 `安全系数 × B*` 博弈加价/弃标吃 25% 分红 → 结算）；
+  - 支持 `Dry-Run` 无点击演练与 `F11` 全局急停，按钮相对坐标可在 `data/default_autopilot.json` 自定义。
+- **⚡ 原有 v0.2.0 满血底座全部保留**
+  - 341 件纯数值全量图鉴与结构铁律（`3×4/4×3` 必为 Z/S、`3×3` 零 Z 级）；
+  - 1.25× 非对称超价返还最优止损 $B^*$、场馆 `+50万/+200万` 按钮按法换算、400w 头奖与 20w Z 刺客雷达；
+  - 12 位角色联动、X-Ray 块内期望均价、`WDA_EXCLUDEFROMCAPTURE` 防录屏/防自拍隐身、自定义全局热键（`F7` 隐显 / `F8` 穿透 / `F9` 识图 / `F10` 校准 / `F11` 急停）、SQLite 收入账本与 100 局策略回测。
 
 ---
 
@@ -44,62 +53,30 @@ pip install --no-build-isolation --no-deps -e .
 python scripts/install_shortcut.py
 ```
 
-### 3. 启动与命令行工具
+### 3. 常用命令
 
 ```bash
-# 实战模式启动 HUD
+# 启动 PC HUD（内含实时估价、收入账本、手机副屏广播与默认锁定的一条龙页）
 zzz-auction-hud
 
-# 341全图鉴富豪场演练局（无游戏也能体验完整识图、B*博弈与X-Ray盘面）
+# 341 全图鉴富豪场演练局
 zzz-auction-hud --demo
 
 # 100 局四人博弈策略回测
 zzz-auction-hud --backtest --venue tycoon --rounds 100
 
-# 无 GUI 离线截图估值
+# 根据已保存的对局复盘快照反推场次先验概率（Bootstrap 90% CI）
+zzz-auction-hud --calibrate-priors --venue tycoon
+
+# 离线截图命令行估值
 zzz-auction-hud --eval-image path/to/screenshot.png --full-screenshot \
-  --venue tycoon --bid 240万 --clue-cost 12万 \
-  --clue "180万~620万" --clue "共有2件Z级藏品" --clue "单格均价10万"
-
-# 转换/校验任意社区外部图鉴 JSON / CSV
-python scripts/convert_catalog.py external.csv -o my_catalog.json
-zzz-auction-hud --validate-catalog examples/sample_custom_catalog.csv
+  --venue tycoon --bid 240万 --clue-cost 12万 --clue "Z=2" --clue "单格均价10万"
 ```
 
 ---
 
-## 自定义热键（`config/hud_config.json`）
+## 开源协议与免责声明
 
-如 `F7~F10` 与其他软件冲突，可新建 `config/hud_config.json`：
-
-```json
-{
-  "hotkeys": {
-    "toggle_visible": "ctrl+alt+h",
-    "click_through": "ctrl+alt+p",
-    "capture_now": "f9",
-    "calibrate_roi": "f10"
-  }
-}
-```
-
----
-
-## 常见问题排查 (FAQ)
-
-- **按 `F9` 提示「屏幕截取失败」或截到黑屏？**
-  1. 将《绝区零》显示模式设为 **无边框窗口** 或 **窗口化**；
-  2. 若游戏以管理员权限启动，请**右键桌面快捷方式 → 以管理员身份运行** HUD；
-  3. 也可截图后点 **「读截图」** 直接识别。
-- **某几格颜色识别偏了？**
-  - 按 `F10` 重新对齐 12×10 框，点 **「存调试图」** 查看 `debug_captures/` 叠加框图；局内直接左键点击 HUD 格子即可毫秒修正。
-- **遇到未知异常？**
-  - 完整堆栈自动记录在 `user_data/crash.log`。
-
----
-
-## 开源协议与致谢
-
-- 本项目代码采用 **MIT License** 开源（见 [`LICENSE`](LICENSE)）。
-- 内置 341 件纯数值图鉴表（不含任何游戏图标素材）基于 [`Terry1238832/zzz-auction-bot`](https://github.com/Terry1238832/zzz-auction-bot)（MIT License, Copyright (c) 2026 Terry1238832）整理转换，特此致谢。
-- 本项目与米哈游（HoYoverse / miHoYo）无任何官方关联，仅作统计建模、概率推演与个人记账辅助研究。
+- 本项目全部源代码采用 **MIT License** 开源（见 [`LICENSE`](LICENSE)），不含任何从游戏客户端解包提取的美术/图标资源。
+- 内置 341 件纯数值图鉴表基于 [`Terry1238832/zzz-auction-bot`](https://github.com/Terry1238832/zzz-auction-bot)（MIT License, Copyright (c) 2026 Terry1238832）整理转换，特此致谢。
+- 本项目与米哈游（HoYoverse / miHoYo）无任何官方关联；严禁商业售卖或代练牟利，所有使用风险由使用者自行承担。

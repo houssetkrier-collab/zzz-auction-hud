@@ -1,0 +1,10 @@
+{
+  "name": "ZZZ 拍卖大亨助手",
+  "short_name": "ZZZ拍卖HUD",
+  "description": "绝区零拍卖大亨移动端 341 全图鉴估价、截图识盘与收入账本",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0d1015",
+  "theme_color": "#0d1015",
+  "orientation": "portrait"
+}

@@ -194,6 +194,7 @@ class ValuationResult:
     jackpot_4m_prob: float  # Posterior probability of hitting a >= 4,000,000 jackpot item
     assassin_z_prob: float  # Posterior probability of hitting a <= 300,000 Z-rank trap
     bid_button_plan: str
+    early_snipe_advice: str
     recommendation: str
     recommendation_level: str  # "BUY" | "CAUTION" | "PASS"
     block_expected_values: Dict[int, Tuple[float, float, float]] = field(default_factory=dict)

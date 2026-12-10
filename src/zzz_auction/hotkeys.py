@@ -38,6 +38,7 @@ DEFAULT_HOTKEYS: Dict[str, str] = {
     "click_through": "f8",
     "capture_now": "f9",
     "calibrate_roi": "f10",
+    "emergency_stop": "f11",
 }
 
 
