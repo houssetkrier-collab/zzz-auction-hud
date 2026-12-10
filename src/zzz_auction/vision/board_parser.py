@@ -69,9 +69,12 @@ class BoardParser:
                 pad_x = max(1, int(round((x1 - x0) * margin)))
                 sx0, sx1 = min(x1 - 1, x0 + pad_x), max(x0 + 1, x1 - pad_x)
 
-                patch_hsv = hsv_img[sy0:sy1, sx0:sx1]
-                patch_lab = lab_img[sy0:sy1, sx0:sx1]
-                cell_lab_means[r, c] = np.median(patch_lab.reshape(-1, 3), axis=0)
+                patch_hsv = hsv_img[sy0:sy1:2, sx0:sx1:2]
+                patch_lab = lab_img[sy0:sy1:2, sx0:sx1:2]
+                if patch_hsv.size == 0:
+                    patch_hsv = hsv_img[sy0:sy1, sx0:sx1]
+                    patch_lab = lab_img[sy0:sy1, sx0:sx1]
+                cell_lab_means[r, c] = np.mean(patch_lab.reshape(-1, 3), axis=0)
                 rarity, score = self._classify_patch(patch_hsv, thresholds)
                 grid[r][c] = rarity
                 conf[r][c] = score

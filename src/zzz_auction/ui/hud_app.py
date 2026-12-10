@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import tkinter as tk
 import traceback
 from dataclasses import asdict
@@ -130,8 +131,12 @@ class ZzzAuctionHudApp:
         self.anti_capture = True
         self.compact_mode = False
         self.auto_poll = False
+        self.ocr_enabled = False  # Off by default during auto-poll so UI stays ultra-smooth; toggle on anytime
+        self._capture_busy = False
         self._poll_job: Optional[str] = None
         self._drag_offset = (0, 0)
+        self._cell_rect_ids: List[List[int]] = []
+        self._overlay_ids: List[int] = []
 
         self.root = tk.Tk()
         self.root.title("ZZZ Auction HUD v0.2")
@@ -426,11 +431,24 @@ class ZzzAuctionHudApp:
         # Row 2: Secondary tools
         tools = tk.Frame(parent, bg=BG_MAIN)
         tools.pack(fill=tk.X, pady=(0, 5))
+        self.btn_ocr = tk.Button(
+            tools,
+            text="OCR:关",
+            bg=BG_INPUT,
+            fg=TEXT_MUTED,
+            bd=0,
+            padx=6,
+            pady=2,
+            font=("Microsoft YaHei UI", 8),
+            command=self.toggle_ocr,
+        )
+        self.btn_ocr.pack(side=tk.LEFT, padx=(0, 4))
+
         for txt, cmd in (
-            ("框选校准(F10)", self.open_calibrator),
+            ("校准(F10)", self.open_calibrator),
             ("读截图", self.load_image_file),
-            ("存调试图", self.save_debug_capture),
-            ("演练局", self.load_demo_board),
+            ("调试图", self.save_debug_capture),
+            ("演练", self.load_demo_board),
             ("清空", self.clear_board),
         ):
             tk.Button(
@@ -1048,6 +1066,15 @@ class ZzzAuctionHudApp:
             self.btn_compact.configure(text="迷你")
             self.root.geometry(f"450x780+{self.root.winfo_x()}+{self.root.winfo_y()}")
 
+    def toggle_ocr(self) -> None:
+        self.ocr_enabled = not self.ocr_enabled
+        if self.ocr_enabled:
+            self.btn_ocr.configure(text="OCR:开", bg="#1E3A5F", fg=ACCENT_CYAN)
+            self.var_status.set("已开启 OCR 自动读文字（后台异步运行，首次加载模型约需 2~4 秒）")
+        else:
+            self.btn_ocr.configure(text="OCR:关", bg=BG_INPUT, fg=TEXT_MUTED)
+            self.var_status.set("已关闭 OCR（纯视觉识盘极速模式 < 25ms，可手动填区间/线索）")
+
     def toggle_auto_poll(self) -> None:
         self.auto_poll = not self.auto_poll
         if self.auto_poll:
@@ -1095,22 +1122,63 @@ class ZzzAuctionHudApp:
             self.var_status.set(f"打开校准器失败: {exc}")
 
     def capture_and_evaluate(self) -> None:
+        """Run screen capture, OpenCV parsing, and optional OCR on a background thread (0ms UI block)."""
+        if self._capture_busy:
+            return
+        self._capture_busy = True
+        use_ocr = self.ocr_enabled and self.ocr.available
+
+        def _worker() -> None:
+            try:
+                crops, rect, found_game = self.capturer.capture_named_regions()
+                parsed = self.parser.parse_image(crops["board"], use_cache=True)
+                ocr_constraints = None
+                ocr_bid = None
+                warns: List[str] = []
+                if use_ocr:
+                    ocr_constraints, ocr_bid = self.ocr.read_constraints(
+                        ref_crop=crops.get("reference_range"),
+                        clues_crop=crops.get("clues"),
+                        bid_crop=crops.get("current_bid"),
+                    )
+                    warns = validate_constraints_consistency(
+                        ocr_constraints, detected_blocks=len(parsed.blocks)
+                    )
+                self.root.after(
+                    0,
+                    lambda: self._apply_capture_result(
+                        crops["board"], parsed, rect, found_game, ocr_constraints, ocr_bid, warns
+                    ),
+                )
+            except Exception as exc:
+                err_msg = str(exc)
+                self.root.after(0, lambda: self._on_capture_error(err_msg))
+
+        threading.Thread(target=_worker, name="zzz-capture-worker", daemon=True).start()
+
+    def _on_capture_error(self, err_msg: str) -> None:
+        self._capture_busy = False
+        self.var_status.set(f"识图失败: {err_msg}")
+
+    def _apply_capture_result(
+        self,
+        board_bgr,
+        parsed: BoardParseResult,
+        rect,
+        found_game: bool,
+        ocr_constraints,
+        ocr_bid,
+        warns: List[str],
+    ) -> None:
+        self._capture_busy = False
         try:
-            crops, rect, found_game = self.capturer.capture_named_regions()
-            parsed = self.parser.parse_image(crops["board"])
-            self._last_board_bgr = crops["board"]
+            self._last_board_bgr = board_bgr
             self._last_parsed = parsed
             self.grid = parsed.grid
             self.blocks = parsed.blocks
 
             ocr_msg = ""
-            if self.ocr.available:
-                ocr_constraints, ocr_bid = self.ocr.read_constraints(
-                    ref_crop=crops.get("reference_range"),
-                    clues_crop=crops.get("clues"),
-                    bid_crop=crops.get("current_bid"),
-                )
-                warns = validate_constraints_consistency(ocr_constraints, detected_blocks=len(self.blocks))
+            if ocr_constraints is not None:
                 if ocr_constraints.ref_min is not None and ocr_constraints.ref_max is not None:
                     self.var_ref_range.set(
                         f"{fmt_coin(ocr_constraints.ref_min)}~{fmt_coin(ocr_constraints.ref_max)}"
@@ -1126,7 +1194,7 @@ class ZzzAuctionHudApp:
             src = f"游戏窗口({rect.width}x{rect.height})" if found_game else f"全屏({rect.width}x{rect.height})"
             self.var_status.set(f"已识图 [{src}] 检出 {len(self.blocks)} 块{ocr_msg}")
         except Exception as exc:
-            self.var_status.set(f"识图失败: {exc}")
+            self.var_status.set(f"应用识图结果失败: {exc}")
 
     def load_image_file(self) -> None:
         path_str = filedialog.askopenfilename(
@@ -1218,17 +1286,29 @@ class ZzzAuctionHudApp:
 
     def _redraw_board_canvas(self) -> None:
         cv = self.board_canvas
-        cv.delete("all")
         px = self.cell_px
         risk_ids = {rf.block_id for rf in (self.last_result.risk_flags if self.last_result else [])}
         ev_map = self.last_result.block_expected_values if self.last_result else {}
 
+        # Initialize 120 cell rectangles once, then update fill in-place for zero flicker
+        if not self._cell_rect_ids:
+            self._cell_rect_ids = []
+            for r in range(self.rows):
+                row_ids: List[int] = []
+                for c in range(self.cols):
+                    x1, y1 = c * px + 1, r * px + 1
+                    x2, y2 = x1 + px - 2, y1 + px - 2
+                    rid = cv.create_rectangle(x1, y1, x2, y2, fill=RARITY_COLORS[Rarity.EMPTY], outline="#10151E", width=1)
+                    row_ids.append(rid)
+                self._cell_rect_ids.append(row_ids)
+
         for r in range(self.rows):
             for c in range(self.cols):
-                rarity = self.grid[r][c]
-                x1, y1 = c * px + 1, r * px + 1
-                x2, y2 = x1 + px - 2, y1 + px - 2
-                cv.create_rectangle(x1, y1, x2, y2, fill=RARITY_COLORS[rarity], outline="#10151E", width=1)
+                cv.itemconfigure(self._cell_rect_ids[r][c], fill=RARITY_COLORS[self.grid[r][c]])
+
+        for oid in self._overlay_ids:
+            cv.delete(oid)
+        self._overlay_ids.clear()
 
         for blk in self.blocks:
             x1 = blk.col * px + 1
@@ -1236,7 +1316,9 @@ class ZzzAuctionHudApp:
             x2 = (blk.col + blk.width) * px - 1
             y2 = (blk.row + blk.height) * px - 1
             is_risk = blk.block_id in risk_ids
-            cv.create_rectangle(x1, y1, x2, y2, outline="#FF2E54" if is_risk else "#0D1015", width=2 if is_risk else 1)
+            self._overlay_ids.append(
+                cv.create_rectangle(x1, y1, x2, y2, outline="#FF2E54" if is_risk else "#0D1015", width=2 if is_risk else 1)
+            )
 
             tag = "?" if blk.rarity == Rarity.UNKNOWN else blk.rarity.value
             ev_tuple = ev_map.get(blk.block_id)
@@ -1245,13 +1327,15 @@ class ZzzAuctionHudApp:
                 txt = f"{tag}\n{ev_w:.0f}w" if ev_w >= 1 else f"{tag}"
             else:
                 txt = tag
-            cv.create_text(
-                (x1 + x2) / 2,
-                (y1 + y2) / 2,
-                text=txt,
-                fill="#0D1015" if blk.rarity in (Rarity.S, Rarity.C, Rarity.UNKNOWN) else "#FFFFFF",
-                font=("Consolas", 7, "bold"),
-                justify="center",
+            self._overlay_ids.append(
+                cv.create_text(
+                    (x1 + x2) / 2,
+                    (y1 + y2) / 2,
+                    text=txt,
+                    fill="#0D1015" if blk.rarity in (Rarity.S, Rarity.C, Rarity.UNKNOWN) else "#FFFFFF",
+                    font=("Consolas", 7, "bold"),
+                    justify="center",
+                )
             )
 
         counts: Dict[Rarity, int] = {}
@@ -1295,7 +1379,7 @@ class ZzzAuctionHudApp:
             constraints=constraints,
             current_bid=bid,
             clue_cost=clue_cost,
-            num_samples=10000,
+            num_samples=4000,
         )
         if gate_warns:
             res.notes.extend(gate_warns)

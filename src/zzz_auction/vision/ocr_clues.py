@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -234,11 +234,12 @@ def validate_constraints_consistency(
 
 
 class ClueOcrReader:
-    """Optional RapidOCR wrapper that degrades gracefully if OCR package is absent."""
+    """Optional RapidOCR wrapper with fast config (no cls) and per-crop frame hash caching."""
 
     def __init__(self) -> None:
         self._engine = None
         self._attempted = False
+        self._cache: Dict[bytes, List[str]] = {}
 
     @property
     def available(self) -> bool:
@@ -250,19 +251,50 @@ class ClueOcrReader:
         if not self._attempted:
             self._attempted = True
             try:
-                self._engine = RapidOCR()
+                # Game UI text is always horizontal; disabling cls & capping threads cuts latency & CPU spikes
+                self._engine = RapidOCR(
+                    use_cls=False,
+                    intra_op_num_threads=2,
+                    inter_op_num_threads=1,
+                )
+            except TypeError:
+                try:
+                    self._engine = RapidOCR()
+                except Exception:
+                    self._engine = None
             except Exception:
                 self._engine = None
         return self._engine is not None
 
-    def read_lines(self, img_bgr: np.ndarray) -> List[str]:
+    @staticmethod
+    def _crop_signature(img_bgr: np.ndarray) -> bytes:
+        h, w = img_bgr.shape[:2]
+        step_y = max(1, h // 16)
+        step_x = max(1, w // 32)
+        sample = img_bgr[::step_y, ::step_x]
+        return (sample // 16).tobytes()
+
+    def read_lines(self, img_bgr: np.ndarray, use_cache: bool = True) -> List[str]:
         if not self._ensure_engine() or img_bgr is None or img_bgr.size == 0:
             return []
+        sig: Optional[bytes] = None
+        if use_cache:
+            sig = self._crop_signature(img_bgr)
+            cached = self._cache.get(sig)
+            if cached is not None:
+                return list(cached)
         try:
-            result, _ = self._engine(img_bgr)
-            if not result:
-                return []
-            return [str(item[1]).strip() for item in result if len(item) >= 2 and str(item[1]).strip()]
+            result, _ = self._engine(img_bgr, use_cls=False)
+            lines = (
+                [str(item[1]).strip() for item in result if len(item) >= 2 and str(item[1]).strip()]
+                if result
+                else []
+            )
+            if sig is not None:
+                if len(self._cache) >= 64:
+                    self._cache.clear()
+                self._cache[sig] = lines
+            return list(lines)
         except Exception:
             return []
 
