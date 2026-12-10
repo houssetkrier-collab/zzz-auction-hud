@@ -1,20 +1,22 @@
-"""Topmost transparent cyber-styled HUD overlay and income ledger for ZZZ Auction Tycoon."""
+"""Topmost transparent cyber-styled HUD v0.2 with B* solver, X-ray board, WDA anti-capture, and LAN mirror."""
 
 from __future__ import annotations
 
 import tkinter as tk
 import traceback
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..catalog import ItemCatalog
 from ..engine import ValuationEngine
-from ..hotkeys import GlobalHotkeyManager, VK_F8, VK_F9, VK_F10
+from ..hotkeys import GlobalHotkeyManager, load_hotkey_config
 from ..ledger import IncomeLedger
 from ..models import (
     BoardBlock,
+    CHARACTER_PROFILES,
     ClueConstraints,
     RARITY_COLORS,
     RARITY_LABELS,
@@ -25,8 +27,15 @@ from ..models import (
 )
 from ..vision.board_parser import BoardParseResult, BoardParser, draw_debug_overlay, render_synthetic_board
 from ..vision.capture import RoiConfig, ScreenCapturer, imread_unicode
-from ..vision.ocr_clues import ClueOcrReader, parse_clue_lines, parse_price_range, parse_single_price
-from .overlay_win32 import enable_dpi_awareness, set_click_through
+from ..vision.ocr_clues import (
+    ClueOcrReader,
+    parse_clue_lines,
+    parse_price_range,
+    parse_single_price,
+    validate_constraints_consistency,
+)
+from ..web_mirror import LanWebMirror
+from .overlay_win32 import enable_dpi_awareness, set_click_through, set_exclude_from_capture
 from .roi_calibrator import RoiCalibratorOverlay
 
 
@@ -58,29 +67,29 @@ def fmt_coin(val: float) -> str:
     abs_v = abs(val)
     sign = "-" if val < 0 else ""
     if abs_v >= 10000:
-        return f"{sign}{abs_v / 10000:.2f}万"
+        return f"{sign}{abs_v / 10000:.1f}万"
     return f"{sign}{abs_v:,.0f}"
 
 
-def build_demo_scenario() -> Tuple[List[BoardBlock], Venue, float, float, str, str]:
-    """Create a realistic Tycoon-venue board scenario for offline testing & demo."""
+def build_demo_scenario() -> Tuple[List[BoardBlock], Venue, float, float, str, str, str]:
+    """Create a realistic 341-catalog Tycoon-venue scenario for offline testing & demo."""
     blocks = [
-        BoardBlock(1, 0, 0, 2, 2, Rarity.Z),
+        BoardBlock(1, 0, 0, 2, 2, Rarity.Z),       # Possible 4M jackpot or Z trap
         BoardBlock(2, 0, 3, 2, 3, Rarity.S),
         BoardBlock(3, 0, 6, 2, 2, Rarity.A),
         BoardBlock(4, 0, 9, 2, 1, Rarity.B),
-        BoardBlock(5, 3, 0, 3, 2, Rarity.UNKNOWN),
-        BoardBlock(6, 3, 6, 2, 2, Rarity.UNKNOWN),
-        BoardBlock(7, 4, 9, 2, 2, Rarity.S),
-        BoardBlock(8, 6, 1, 2, 2, Rarity.A),
-        BoardBlock(9, 6, 4, 1, 2, Rarity.C),
-        BoardBlock(10, 7, 7, 2, 2, Rarity.UNKNOWN),
+        BoardBlock(5, 3, 0, 3, 4, Rarity.UNKNOWN), # Structural invariant: 3x4 is Z/S only!
+        BoardBlock(6, 3, 5, 2, 2, Rarity.UNKNOWN),
+        BoardBlock(7, 4, 8, 2, 2, Rarity.S),
+        BoardBlock(8, 7, 4, 2, 2, Rarity.A),
+        BoardBlock(9, 7, 7, 1, 2, Rarity.C),
+        BoardBlock(10, 7, 9, 2, 2, Rarity.UNKNOWN),
     ]
-    return blocks, Venue.TYCOON, 330000.0, 18000.0, "24万~68万", "共有2件Z级藏品"
+    return blocks, Venue.TYCOON, 2400000.0, 120000.0, "180万~620万", "共有2件Z级藏品", "卡芙卡"
 
 
 class ZzzAuctionHudApp:
-    """Main transparent topmost HUD application."""
+    """Main transparent topmost HUD application (v0.2)."""
 
     def __init__(self, demo_mode: bool = False) -> None:
         enable_dpi_awareness()
@@ -92,6 +101,8 @@ class ZzzAuctionHudApp:
         self.parser = BoardParser(self.roi)
         self.ocr = ClueOcrReader()
         self.ledger = IncomeLedger(self.root_dir / "user_data" / "ledger.sqlite3")
+        self.hotkey_cfg = load_hotkey_config(self.root_dir / "config" / "hud_config.json")
+        self.web_mirror = LanWebMirror(self._export_mirror_state, port=18765)
 
         self.rows = self.roi.board_rows
         self.cols = self.roi.board_cols
@@ -102,20 +113,23 @@ class ZzzAuctionHudApp:
         self.last_result: Optional[ValuationResult] = None
         self._last_board_bgr = None
         self._last_parsed: Optional[BoardParseResult] = None
+        self._mirror_snapshot: Dict[str, Any] = {}
 
         self.click_through = False
+        self.hidden_mode = False
+        self.anti_capture = True
         self.compact_mode = False
         self.auto_poll = False
         self._poll_job: Optional[str] = None
         self._drag_offset = (0, 0)
 
         self.root = tk.Tk()
-        self.root.title("ZZZ Auction HUD")
+        self.root.title("ZZZ Auction HUD v0.2")
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
         self.root.attributes("-alpha", 0.92)
         self.root.configure(bg=BG_MAIN)
-        self.root.geometry("430x720+40+40")
+        self.root.geometry("450x780+36+32")
         self.root.report_callback_exception = self._handle_tk_exception
         ico_path = self.root_dir / "assets" / "zzz_hud.ico"
         if ico_path.exists():
@@ -126,6 +140,8 @@ class ZzzAuctionHudApp:
 
         self._init_vars()
         self._build_ui()
+        # Hide HUD from screen capture by default so F9 never captures the HUD itself!
+        set_exclude_from_capture(self.root, self.anti_capture)
         self._setup_hotkeys()
 
         if demo_mode:
@@ -136,17 +152,16 @@ class ZzzAuctionHudApp:
 
     def _init_vars(self) -> None:
         self.var_venue = tk.StringVar(value=Venue.TYCOON.value)
+        self.var_character = tk.StringVar(value="卡芙卡")
         self.var_bid = tk.StringVar(value="0")
         self.var_clue_cost = tk.StringVar(value="0")
         self.var_ref_range = tk.StringVar(value="")
         self.var_clue_text = tk.StringVar(value="")
         self.var_alpha = tk.DoubleVar(value=0.92)
         self.var_status = tk.StringVar(
-            value="就绪 | F8穿透 F9识图 F10校准"
-            + ("" if self.ocr.available else " (未装OCR，可手填区间/线索)")
+            value=f"已载入 {len(self.catalog.items)} 件全量图鉴 | 防自拍已开启"
         )
         # Ledger form variables
-        self.var_led_char = tk.StringVar(value="叶瞬光")
         self.var_led_outcome = tk.StringVar(value="WON")
         self.var_led_actual = tk.StringVar(value="0")
         self.var_led_rebate = tk.StringVar(value="0")
@@ -168,17 +183,17 @@ class ZzzAuctionHudApp:
 
         self.lbl_title = tk.Label(
             self.title_bar,
-            text="⚡ ZZZ 拍卖大亨 HUD",
+            text="⚡ ZZZ 拍卖大亨 HUD v0.2",
             bg="#111620",
             fg=ACCENT_YELLOW,
-            font=("Microsoft YaHei UI", 10, "bold"),
+            font=("Microsoft YaHei UI", 9, "bold"),
             padx=8,
         )
         self.lbl_title.pack(side=tk.LEFT, pady=4)
         self.lbl_title.bind("<ButtonPress-1>", self._start_drag)
         self.lbl_title.bind("<B1-Motion>", self._on_drag)
 
-        btn_close = tk.Button(
+        tk.Button(
             self.title_bar,
             text="✕",
             bg="#111620",
@@ -187,40 +202,63 @@ class ZzzAuctionHudApp:
             activeforeground="white",
             bd=0,
             font=("Consolas", 10, "bold"),
-            padx=8,
+            padx=7,
             command=self._on_close,
-        )
-        btn_close.pack(side=tk.RIGHT)
+        ).pack(side=tk.RIGHT)
 
         self.btn_compact = tk.Button(
             self.title_bar,
             text="迷你",
-            bg="#1E2532",
+            bg=BG_INPUT,
             fg=TEXT_PRIMARY,
             bd=0,
             font=("Microsoft YaHei UI", 8),
-            padx=6,
+            padx=5,
             command=self.toggle_compact_mode,
         )
-        self.btn_compact.pack(side=tk.RIGHT, padx=3, pady=4)
+        self.btn_compact.pack(side=tk.RIGHT, padx=2, pady=4)
+
+        self.btn_web = tk.Button(
+            self.title_bar,
+            text="副屏",
+            bg=BG_INPUT,
+            fg=TEXT_MUTED,
+            bd=0,
+            font=("Microsoft YaHei UI", 8),
+            padx=5,
+            command=self.toggle_web_mirror,
+        )
+        self.btn_web.pack(side=tk.RIGHT, padx=2, pady=4)
+
+        self.btn_anti_cap = tk.Button(
+            self.title_bar,
+            text="隐身",
+            bg="#143528",
+            fg=STATUS_BUY,
+            bd=0,
+            font=("Microsoft YaHei UI", 8, "bold"),
+            padx=5,
+            command=self.toggle_anti_capture,
+        )
+        self.btn_anti_cap.pack(side=tk.RIGHT, padx=2, pady=4)
 
         self.btn_through = tk.Button(
             self.title_bar,
-            text="穿透(F8)",
-            bg="#1E2532",
+            text="穿透",
+            bg=BG_INPUT,
             fg=ACCENT_CYAN,
             bd=0,
             font=("Microsoft YaHei UI", 8),
-            padx=6,
+            padx=5,
             command=self.toggle_click_through,
         )
-        self.btn_through.pack(side=tk.RIGHT, padx=3, pady=4)
+        self.btn_through.pack(side=tk.RIGHT, padx=2, pady=4)
 
-        # --- Compact mini-strip (hidden until compact_mode=True) ---
+        # --- Compact mini-strip ---
         self.mini_bar = tk.Frame(outer, bg=BG_CARD, padx=8, pady=6)
         self.lbl_mini = tk.Label(
             self.mini_bar,
-            text="P25: -- | P50: -- | 盈利: --",
+            text="B*: -- | P50: -- | 盈利: --",
             bg=BG_CARD,
             fg=TEXT_PRIMARY,
             font=("Consolas", 10, "bold"),
@@ -232,7 +270,6 @@ class ZzzAuctionHudApp:
         self.body = tk.Frame(outer, bg=BG_MAIN)
         self.body.pack(fill=tk.BOTH, expand=True)
 
-        # Tab switcher bar
         tab_bar = tk.Frame(self.body, bg="#111620", pady=4, padx=6)
         tab_bar.pack(fill=tk.X)
         self.btn_tab_hud = tk.Button(
@@ -250,7 +287,7 @@ class ZzzAuctionHudApp:
 
         self.btn_tab_ledger = tk.Button(
             tab_bar,
-            text="💰 收入账本 & 校准",
+            text="💰 账本 & 回测",
             bg=BG_INPUT,
             fg=TEXT_PRIMARY,
             bd=0,
@@ -261,11 +298,10 @@ class ZzzAuctionHudApp:
         )
         self.btn_tab_ledger.pack(side=tk.LEFT)
 
-        # Opacity slider on right of tab bar
         tk.Label(tab_bar, text="透明", bg="#111620", fg=TEXT_MUTED, font=("Microsoft YaHei UI", 8)).pack(
             side=tk.RIGHT, padx=(4, 2)
         )
-        alpha_scale = tk.Scale(
+        tk.Scale(
             tab_bar,
             from_=0.45,
             to=1.0,
@@ -278,18 +314,15 @@ class ZzzAuctionHudApp:
             troughcolor=BG_INPUT,
             highlightthickness=0,
             command=self._on_alpha_change,
-        )
-        alpha_scale.pack(side=tk.RIGHT)
+        ).pack(side=tk.RIGHT)
 
-        # Tab frames
         self.page_hud = tk.Frame(self.body, bg=BG_MAIN, padx=8, pady=6)
         self.page_ledger = tk.Frame(self.body, bg=BG_MAIN, padx=8, pady=6)
         self._build_hud_page(self.page_hud)
         self._build_ledger_page(self.page_ledger)
         self.page_hud.pack(fill=tk.BOTH, expand=True)
 
-        # Status bar
-        status_bar = tk.Label(
+        tk.Label(
             outer,
             textvariable=self.var_status,
             bg="#0A0D12",
@@ -298,16 +331,15 @@ class ZzzAuctionHudApp:
             anchor="w",
             padx=8,
             pady=3,
-        )
-        status_bar.pack(fill=tk.X, side=tk.BOTTOM)
+        ).pack(fill=tk.X, side=tk.BOTTOM)
 
     def _build_hud_page(self, parent: tk.Frame) -> None:
-        # Row 1: Venue + Action buttons
+        # Row 1: Venue + Character + Capture controls
         ctrl = tk.Frame(parent, bg=BG_MAIN)
-        ctrl.pack(fill=tk.X, pady=(0, 6))
+        ctrl.pack(fill=tk.X, pady=(0, 5))
 
         for v in (Venue.PUBLIC, Venue.NOUVEAU, Venue.TYCOON):
-            rb = tk.Radiobutton(
+            tk.Radiobutton(
                 ctrl,
                 text=VENUE_LABELS[v],
                 value=v.value,
@@ -318,12 +350,22 @@ class ZzzAuctionHudApp:
                 selectcolor=ACCENT_YELLOW,
                 activebackground=ACCENT_YELLOW,
                 bd=0,
-                padx=7,
+                padx=6,
                 pady=3,
                 font=("Microsoft YaHei UI", 8, "bold"),
                 command=self._recalculate,
-            )
-            rb.pack(side=tk.LEFT, padx=(0, 3))
+            ).pack(side=tk.LEFT, padx=(0, 2))
+
+        char_menu = ttk.Combobox(
+            ctrl,
+            textvariable=self.var_character,
+            values=list(CHARACTER_PROFILES.keys()),
+            state="readonly",
+            width=7,
+            font=("Microsoft YaHei UI", 8),
+        )
+        char_menu.pack(side=tk.LEFT, padx=(4, 0))
+        char_menu.bind("<<ComboboxSelected>>", lambda _e: self._on_character_change())
 
         self.btn_auto = tk.Button(
             ctrl,
@@ -331,7 +373,7 @@ class ZzzAuctionHudApp:
             bg=BG_INPUT,
             fg=TEXT_MUTED,
             bd=0,
-            padx=7,
+            padx=6,
             pady=3,
             font=("Microsoft YaHei UI", 8),
             command=self.toggle_auto_poll,
@@ -344,7 +386,7 @@ class ZzzAuctionHudApp:
             bg="#0EA5E9",
             fg="#05070B",
             bd=0,
-            padx=8,
+            padx=7,
             pady=3,
             font=("Microsoft YaHei UI", 8, "bold"),
             command=self.capture_and_evaluate,
@@ -352,7 +394,7 @@ class ZzzAuctionHudApp:
 
         # Row 2: Secondary tools
         tools = tk.Frame(parent, bg=BG_MAIN)
-        tools.pack(fill=tk.X, pady=(0, 6))
+        tools.pack(fill=tk.X, pady=(0, 5))
         for txt, cmd in (
             ("框选校准(F10)", self.open_calibrator),
             ("读截图", self.load_image_file),
@@ -372,32 +414,56 @@ class ZzzAuctionHudApp:
                 command=cmd,
             ).pack(side=tk.LEFT, padx=(0, 4))
 
-        # --- Valuation KPI Cards ---
-        kpi_frame = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER_SUBTLE, highlightthickness=1, padx=8, pady=7)
-        kpi_frame.pack(fill=tk.X, pady=(0, 6))
+        # Character skill tip banner
+        self.lbl_char_tip = tk.Label(
+            parent,
+            text="",
+            bg="#10151E",
+            fg=ACCENT_CYAN,
+            font=("Microsoft YaHei UI", 8),
+            anchor="w",
+            padx=6,
+            pady=2,
+        )
+        self.lbl_char_tip.pack(fill=tk.X, pady=(0, 5))
+        self._update_character_tip()
+
+        # --- 4 Valuation KPI Cards ---
+        kpi_frame = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER_SUBTLE, highlightthickness=1, padx=7, pady=6)
+        kpi_frame.pack(fill=tk.X, pady=(0, 5))
 
         cards = tk.Frame(kpi_frame, bg=BG_CARD)
         cards.pack(fill=tk.X)
-        self.lbl_p25 = self._make_kpi_box(cards, "保险价 P25", "--", STATUS_BUY)
-        self.lbl_p50 = self._make_kpi_box(cards, "预期价 P50", "--", ACCENT_YELLOW)
-        self.lbl_p625 = self._make_kpi_box(cards, "激进价 P62.5", "--", "#F97316")
+        self.lbl_bstar = self._make_kpi_box(cards, "最优止损 B*", "--", ACCENT_CYAN)
+        self.lbl_p25 = self._make_kpi_box(cards, "保险 P25", "--", STATUS_BUY)
+        self.lbl_p50 = self._make_kpi_box(cards, "预期 P50", "--", ACCENT_YELLOW)
+        self.lbl_jackpot = self._make_kpi_box(cards, "400w/刺客", "--", "#FF4D6D")
 
         self.lbl_range_stats = tk.Label(
             kpi_frame,
-            text="区间(P10~P90): --  |  均值: --  |  样本: --",
+            text="P10~P90: --  |  均值: --  |  样本: --",
             bg=BG_CARD,
             fg=TEXT_MUTED,
             font=("Consolas", 8),
             anchor="w",
         )
-        self.lbl_range_stats.pack(fill=tk.X, pady=(5, 3))
+        self.lbl_range_stats.pack(fill=tk.X, pady=(4, 2))
 
-        # Profit & EV row
-        ev_row = tk.Frame(kpi_frame, bg="#10151E", padx=6, pady=5)
-        ev_row.pack(fill=tk.X, pady=(2, 4))
+        self.lbl_bid_plan = tk.Label(
+            kpi_frame,
+            text="",
+            bg=BG_CARD,
+            fg=ACCENT_YELLOW,
+            font=("Microsoft YaHei UI", 8, "bold"),
+            anchor="w",
+        )
+        self.lbl_bid_plan.pack(fill=tk.X, pady=(0, 3))
+
+        ev_row = tk.Frame(kpi_frame, bg="#10151E", padx=6, pady=4)
+        ev_row.pack(fill=tk.X, pady=(1, 4))
         self.lbl_profit_prob = tk.Label(
             ev_row,
-            text="赚钱概率: --",
+            text="盈利概率: --",
             bg="#10151E",
             fg=ACCENT_CYAN,
             font=("Microsoft YaHei UI", 9, "bold"),
@@ -406,10 +472,10 @@ class ZzzAuctionHudApp:
 
         self.lbl_ev = tk.Label(
             ev_row,
-            text="期望净收(EV): --",
+            text="期望净收: --",
             bg="#10151E",
             fg=TEXT_PRIMARY,
-            font=("Consolas", 9, "bold"),
+            font=("Consolas", 8, "bold"),
         )
         self.lbl_ev.pack(side=tk.RIGHT)
 
@@ -418,8 +484,8 @@ class ZzzAuctionHudApp:
             text="等待盘面数据...",
             bg="#1E2532",
             fg=TEXT_PRIMARY,
-            font=("Microsoft YaHei UI", 9, "bold"),
-            wraplength=385,
+            font=("Microsoft YaHei UI", 8, "bold"),
+            wraplength=405,
             justify="left",
             padx=6,
             pady=4,
@@ -427,41 +493,40 @@ class ZzzAuctionHudApp:
         )
         self.lbl_recommend.pack(fill=tk.X)
 
-        # --- Inputs: Bid / Clue Cost / Reference Range / Clues ---
-        inp_card = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER_SUBTLE, highlightthickness=1, padx=8, pady=6)
-        inp_card.pack(fill=tk.X, pady=(0, 6))
+        # --- Inputs ---
+        inp_card = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER_SUBTLE, highlightthickness=1, padx=8, pady=5)
+        inp_card.pack(fill=tk.X, pady=(0, 5))
 
         row_a = tk.Frame(inp_card, bg=BG_CARD)
-        row_a.pack(fill=tk.X, pady=(0, 4))
-        self._make_inline_input(row_a, "当前出价", self.var_bid, width=10)
-        self._make_inline_input(row_a, "线索花费", self.var_clue_cost, width=9)
+        row_a.pack(fill=tk.X, pady=(0, 3))
+        self._make_inline_input(row_a, "当前出价", self.var_bid, width=11)
+        self._make_inline_input(row_a, "线索费", self.var_clue_cost, width=9)
 
         row_b = tk.Frame(inp_card, bg=BG_CARD)
         row_b.pack(fill=tk.X, pady=(0, 4))
-        self._make_inline_input(row_b, "官方区间", self.var_ref_range, width=14)
-        self._make_inline_input(row_b, "线索", self.var_clue_text, width=14)
+        self._make_inline_input(row_b, "官方区间", self.var_ref_range, width=13)
+        self._make_inline_input(row_b, "神级线索", self.var_clue_text, width=17)
 
-        btn_calc = tk.Button(
+        tk.Button(
             inp_card,
-            text="立即重算 (支持 18万~46万 / Z=2 / S>=2)",
+            text="立即重算（支持：单格均价10万 / Z=2 / 最高S级 / 排除工业物资）",
             bg=ACCENT_YELLOW,
             fg="#0D1015",
             bd=0,
             font=("Microsoft YaHei UI", 8, "bold"),
             pady=3,
             command=self._recalculate,
-        )
-        btn_calc.pack(fill=tk.X)
+        ).pack(fill=tk.X)
 
-        # --- Interactive 12x10 Board Preview ---
-        board_card = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER_SUBTLE, highlightthickness=1, padx=8, pady=6)
+        # --- Interactive X-Ray 12x10 Board Preview ---
+        board_card = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER_SUBTLE, highlightthickness=1, padx=8, pady=5)
         board_card.pack(fill=tk.BOTH, expand=True, pady=(0, 4))
 
         hdr = tk.Frame(board_card, bg=BG_CARD)
-        hdr.pack(fill=tk.X, pady=(0, 4))
+        hdr.pack(fill=tk.X, pady=(0, 3))
         tk.Label(
             hdr,
-            text="12×10 盘面预览（左键切品质 / 右键清空）",
+            text="12×10 透视盘面（块内显示均价 | 左键改品质 / 右键清空）",
             bg=BG_CARD,
             fg=TEXT_MUTED,
             font=("Microsoft YaHei UI", 8),
@@ -477,12 +542,10 @@ class ZzzAuctionHudApp:
         self.lbl_block_summary.pack(side=tk.RIGHT)
 
         self.cell_px = 28
-        cw = self.cols * self.cell_px + 2
-        ch = self.rows * self.cell_px + 2
         self.board_canvas = tk.Canvas(
             board_card,
-            width=cw,
-            height=ch,
+            width=self.cols * self.cell_px + 2,
+            height=self.rows * self.cell_px + 2,
             bg="#0A0D12",
             highlightthickness=0,
             cursor="hand2",
@@ -491,9 +554,8 @@ class ZzzAuctionHudApp:
         self.board_canvas.bind("<Button-1>", self._on_board_left_click)
         self.board_canvas.bind("<Button-3>", self._on_board_right_click)
 
-        # Legend
         leg = tk.Frame(board_card, bg=BG_CARD)
-        leg.pack(fill=tk.X, pady=(4, 0))
+        leg.pack(fill=tk.X, pady=(3, 0))
         for r in (Rarity.UNKNOWN, Rarity.C, Rarity.B, Rarity.A, Rarity.S, Rarity.Z):
             tk.Label(
                 leg,
@@ -503,28 +565,26 @@ class ZzzAuctionHudApp:
                 font=("Microsoft YaHei UI", 8),
             ).pack(side=tk.LEFT, padx=3)
 
-        # Risk banner
         self.lbl_risk = tk.Label(
             parent,
             text="风险提示：暂无高方差雷区",
             bg="#151A23",
             fg=TEXT_MUTED,
             font=("Microsoft YaHei UI", 8),
-            wraplength=395,
+            wraplength=415,
             justify="left",
             anchor="w",
             padx=6,
-            pady=4,
+            pady=3,
         )
         self.lbl_risk.pack(fill=tk.X)
 
     def _build_ledger_page(self, parent: tk.Frame) -> None:
-        # Summary KPI card
         sum_card = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER_SUBTLE, highlightthickness=1, padx=8, pady=7)
         sum_card.pack(fill=tk.X, pady=(0, 6))
         self.lbl_led_summary = tk.Label(
             sum_card,
-            text="累计净收益: 0 | 对局: 0 | 中标率: 0% | 场均: 0",
+            text="累计净收益: 0 | 对局: 0 | 盈利局: 0% | 场均: 0",
             bg=BG_CARD,
             fg=ACCENT_YELLOW,
             font=("Microsoft YaHei UI", 9, "bold"),
@@ -543,12 +603,7 @@ class ZzzAuctionHudApp:
         )
         self.lbl_led_breakdown.pack(fill=tk.X, pady=(3, 4))
 
-        self.profit_chart = tk.Canvas(
-            sum_card,
-            height=48,
-            bg="#0A0D12",
-            highlightthickness=0,
-        )
+        self.profit_chart = tk.Canvas(sum_card, height=48, bg="#0A0D12", highlightthickness=0)
         self.profit_chart.pack(fill=tk.X)
 
         # Record match form
@@ -556,7 +611,7 @@ class ZzzAuctionHudApp:
         form.pack(fill=tk.X, pady=(0, 6))
         tk.Label(
             form,
-            text="记录本局结算（自动带入当前场次、出价与线索费）",
+            text="记录本局结算（自动带入当前场次、角色、出价与线索费）",
             bg=BG_CARD,
             fg=ACCENT_CYAN,
             font=("Microsoft YaHei UI", 8, "bold"),
@@ -565,8 +620,7 @@ class ZzzAuctionHudApp:
 
         r1 = tk.Frame(form, bg=BG_CARD)
         r1.pack(fill=tk.X, pady=2)
-        self._make_inline_input(r1, "角色", self.var_led_char, width=10)
-        for code, lbl in (("WON", "中标开箱"), ("PASS_REBATE", "吃返还"), ("PASS_ZERO", "停手")):
+        for code, lbl in (("WON", "中标开箱"), ("PASS_REBATE", "弃标吃25%返还"), ("PASS_ZERO", "停手未返")):
             tk.Radiobutton(
                 r1,
                 text=lbl,
@@ -577,16 +631,16 @@ class ZzzAuctionHudApp:
                 selectcolor=BG_INPUT,
                 activebackground=BG_CARD,
                 font=("Microsoft YaHei UI", 8),
-            ).pack(side=tk.LEFT, padx=2)
+            ).pack(side=tk.LEFT, padx=3)
 
         r2 = tk.Frame(form, bg=BG_CARD)
         r2.pack(fill=tk.X, pady=2)
-        self._make_inline_input(r2, "开箱实得", self.var_led_actual, width=10)
-        self._make_inline_input(r2, "返还金额", self.var_led_rebate, width=9)
+        self._make_inline_input(r2, "开箱实得", self.var_led_actual, width=11)
+        self._make_inline_input(r2, "返还金额", self.var_led_rebate, width=10)
 
         r3 = tk.Frame(form, bg=BG_CARD)
         r3.pack(fill=tk.X, pady=2)
-        self._make_inline_input(r3, "备注", self.var_led_note, width=22)
+        self._make_inline_input(r3, "备注", self.var_led_note, width=24)
         tk.Button(
             r3,
             text="记一笔",
@@ -604,7 +658,7 @@ class ZzzAuctionHudApp:
         cal_box.pack(fill=tk.X, pady=(0, 6))
         self.lbl_cal_info = tk.Label(
             cal_box,
-            text=f"先验自校准（已学习 {self.catalog.observation_count()} 条单品样本）",
+            text=f"先验自校准（341图鉴基线 + 已学习 {self.catalog.observation_count()} 条单品样本）",
             bg=BG_CARD,
             fg=TEXT_MUTED,
             font=("Microsoft YaHei UI", 8),
@@ -615,7 +669,7 @@ class ZzzAuctionHudApp:
         cr.pack(fill=tk.X)
         self._make_inline_input(cr, "品质", self.var_cal_rarity, width=4)
         self._make_inline_input(cr, "格数", self.var_cal_area, width=4)
-        self._make_inline_input(cr, "实价", self.var_cal_price, width=9)
+        self._make_inline_input(cr, "实价", self.var_cal_price, width=10)
         tk.Button(
             cr,
             text="写入校准",
@@ -642,26 +696,31 @@ class ZzzAuctionHudApp:
             rowheight=22,
             font=("Consolas", 8),
         )
-        style.configure("Dark.Treeview.Heading", background=BG_INPUT, foreground=ACCENT_YELLOW, font=("Microsoft YaHei UI", 8, "bold"))
+        style.configure(
+            "Dark.Treeview.Heading",
+            background=BG_INPUT,
+            foreground=ACCENT_YELLOW,
+            font=("Microsoft YaHei UI", 8, "bold"),
+        )
 
         cols = ("id", "venue", "outcome", "bid", "actual", "net")
-        self.tree = ttk.Treeview(list_card, columns=cols, show="headings", style="Dark.Treeview", height=9)
+        self.tree = ttk.Treeview(list_card, columns=cols, show="headings", style="Dark.Treeview", height=8)
         for col, heading, w in (
             ("id", "#", 28),
             ("venue", "场次", 52),
             ("outcome", "结果", 56),
-            ("bid", "出价", 68),
-            ("actual", "实得/返", 68),
-            ("net", "净盈亏", 74),
+            ("bid", "出价", 72),
+            ("actual", "实得/返", 72),
+            ("net", "净盈亏", 78),
         ):
             self.tree.heading(col, text=heading)
             self.tree.column(col, width=w, anchor="center")
         self.tree.pack(fill=tk.BOTH, expand=True)
 
-        # Bottom ledger actions
         act = tk.Frame(parent, bg=BG_MAIN)
         act.pack(fill=tk.X)
         for txt, cmd in (
+            ("100局回测", self._run_backtest_popup),
             ("导出CSV", self._export_csv),
             ("导出JSON", self._export_json),
             ("导入图鉴", self._import_catalog),
@@ -671,21 +730,21 @@ class ZzzAuctionHudApp:
                 act,
                 text=txt,
                 bg=BG_INPUT,
-                fg=TEXT_PRIMARY,
+                fg=ACCENT_YELLOW if txt == "100局回测" else TEXT_PRIMARY,
                 bd=0,
-                padx=8,
+                padx=7,
                 pady=3,
-                font=("Microsoft YaHei UI", 8),
+                font=("Microsoft YaHei UI", 8, "bold" if txt == "100局回测" else "normal"),
                 command=cmd,
             ).pack(side=tk.LEFT, padx=(0, 4))
 
         self._refresh_ledger_view()
 
     def _make_kpi_box(self, parent: tk.Frame, title: str, initial: str, color: str) -> tk.Label:
-        box = tk.Frame(parent, bg="#10151E", padx=6, pady=5)
+        box = tk.Frame(parent, bg="#10151E", padx=4, pady=4)
         box.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=2)
-        tk.Label(box, text=title, bg="#10151E", fg=TEXT_MUTED, font=("Microsoft YaHei UI", 8)).pack()
-        lbl = tk.Label(box, text=initial, bg="#10151E", fg=color, font=("Consolas", 12, "bold"))
+        tk.Label(box, text=title, bg="#10151E", fg=TEXT_MUTED, font=("Microsoft YaHei UI", 7)).pack()
+        lbl = tk.Label(box, text=initial, bg="#10151E", fg=color, font=("Consolas", 11, "bold"))
         lbl.pack()
         return lbl
 
@@ -703,15 +762,28 @@ class ZzzAuctionHudApp:
             bd=0,
             font=("Consolas", 9),
         )
-        entry.pack(side=tk.LEFT, padx=(0, 8), ipady=2)
+        entry.pack(side=tk.LEFT, padx=(0, 7), ipady=2)
         entry.bind("<Return>", lambda _e: self._recalculate())
 
     def _setup_hotkeys(self) -> None:
         self.hotkeys = GlobalHotkeyManager()
-        self.hotkeys.register(1, VK_F8, lambda: self.root.after(0, self.toggle_click_through))
-        self.hotkeys.register(2, VK_F9, lambda: self.root.after(0, self.capture_and_evaluate))
-        self.hotkeys.register(3, VK_F10, lambda: self.root.after(0, self.open_calibrator))
-        self.hotkeys.start()
+        self.hotkeys.register(1, "toggle_visible", self.hotkey_cfg["toggle_visible"], lambda: self.root.after(0, self.toggle_visibility))
+        self.hotkeys.register(2, "click_through", self.hotkey_cfg["click_through"], lambda: self.root.after(0, self.toggle_click_through))
+        self.hotkeys.register(3, "capture_now", self.hotkey_cfg["capture_now"], lambda: self.root.after(0, self.capture_and_evaluate))
+        self.hotkeys.register(4, "calibrate_roi", self.hotkey_cfg["calibrate_roi"], lambda: self.root.after(0, self.open_calibrator))
+        status = self.hotkeys.start()
+        conflicts = [k for k, ok in status.items() if not ok]
+        if conflicts:
+            self.var_status.set(f"热键冲突({', '.join(conflicts)})，可在 config/hud_config.json 自定义")
+
+    def _handle_tk_exception(self, exc_type, exc_val, exc_tb) -> None:
+        log_path = self.root_dir / "user_data" / "crash.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        tb_text = "".join(traceback.format_exception(exc_type, exc_val, exc_tb))
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(f"\n=== {datetime.now().isoformat(timespec='seconds')} ===\n{tb_text}")
+        if hasattr(self, "var_status"):
+            self.var_status.set(f"操作异常: {exc_val}（详情见 user_data/crash.log）")
 
     # --- Window / Mode Controls ---
     def _start_drag(self, event: tk.Event) -> None:
@@ -738,18 +810,51 @@ class ZzzAuctionHudApp:
             self.btn_tab_hud.configure(bg=BG_INPUT, fg=TEXT_PRIMARY, font=("Microsoft YaHei UI", 9))
             self._refresh_ledger_view()
 
+    def toggle_visibility(self) -> None:
+        self.hidden_mode = not self.hidden_mode
+        if self.hidden_mode:
+            self.root.withdraw()
+        else:
+            self.root.deiconify()
+            self.root.attributes("-topmost", True)
+
+    def toggle_anti_capture(self) -> None:
+        self.anti_capture = not self.anti_capture
+        ok = set_exclude_from_capture(self.root, self.anti_capture)
+        if self.anti_capture and ok:
+            self.btn_anti_cap.configure(bg="#143528", fg=STATUS_BUY, text="隐身")
+            self.var_status.set("已开启防截屏/防录屏隐身（HUD 盖在棋盘上也不影响 F9 识图）")
+        else:
+            self.anti_capture = False
+            self.btn_anti_cap.configure(bg=BG_INPUT, fg=TEXT_MUTED, text="可见")
+            self.var_status.set("已关闭防录屏隐身（HUD 可被截屏/录屏拍到）")
+
+    def toggle_web_mirror(self) -> None:
+        if self.web_mirror.running:
+            self.web_mirror.stop()
+            self.btn_web.configure(bg=BG_INPUT, fg=TEXT_MUTED, text="副屏")
+            self.var_status.set("已关闭手机/副屏局域网网页控制台")
+        else:
+            try:
+                url = self.web_mirror.start()
+                self.btn_web.configure(bg="#1E3A5F", fg=ACCENT_CYAN, text="副屏:开")
+                self.var_status.set(f"手机/副屏浏览器打开：{url}")
+            except Exception as exc:
+                self.var_status.set(f"副屏服务启动失败: {exc}")
+
     def toggle_click_through(self) -> None:
         self.click_through = not self.click_through
         ok = set_click_through(self.root, self.click_through)
+        hk = self.hotkey_cfg["click_through"].upper()
         if self.click_through and ok:
-            self.lbl_title.configure(text="⚡ ZZZ HUD [穿透中 - 按F8恢复]", fg=ACCENT_CYAN)
+            self.lbl_title.configure(text=f"⚡ ZZZ HUD [穿透中 - 按{hk}恢复]", fg=ACCENT_CYAN)
             self.btn_through.configure(bg=ACCENT_CYAN, fg="#05070B")
-            self.var_status.set("鼠标穿透已开启（可直接操作游戏，按 F8 恢复交互）")
+            self.var_status.set(f"鼠标穿透已开启（不挡游戏点击，按 {hk} 恢复交互）")
         else:
             self.click_through = False
-            self.lbl_title.configure(text="⚡ ZZZ 拍卖大亨 HUD", fg=ACCENT_YELLOW)
+            self.lbl_title.configure(text="⚡ ZZZ 拍卖大亨 HUD v0.2", fg=ACCENT_YELLOW)
             self.btn_through.configure(bg=BG_INPUT, fg=ACCENT_CYAN)
-            self.var_status.set("交互模式已恢复 | F8穿透 F9识图 F10校准")
+            self.var_status.set(f"交互模式已恢复 | {hk}穿透 F9识图 F10校准")
 
     def toggle_compact_mode(self) -> None:
         self.compact_mode = not self.compact_mode
@@ -757,12 +862,12 @@ class ZzzAuctionHudApp:
             self.body.pack_forget()
             self.mini_bar.pack(fill=tk.X)
             self.btn_compact.configure(text="展开")
-            self.root.geometry(f"430x68+{self.root.winfo_x()}+{self.root.winfo_y()}")
+            self.root.geometry(f"450x68+{self.root.winfo_x()}+{self.root.winfo_y()}")
         else:
             self.mini_bar.pack_forget()
             self.body.pack(fill=tk.BOTH, expand=True)
             self.btn_compact.configure(text="迷你")
-            self.root.geometry(f"430x720+{self.root.winfo_x()}+{self.root.winfo_y()}")
+            self.root.geometry(f"450x780+{self.root.winfo_x()}+{self.root.winfo_y()}")
 
     def toggle_auto_poll(self) -> None:
         self.auto_poll = not self.auto_poll
@@ -781,14 +886,14 @@ class ZzzAuctionHudApp:
         self.capture_and_evaluate()
         self._poll_job = self.root.after(1600, self._schedule_poll)
 
-    def _handle_tk_exception(self, exc_type, exc_val, exc_tb) -> None:
-        log_path = self.root_dir / "user_data" / "crash.log"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        tb_text = "".join(traceback.format_exception(exc_type, exc_val, exc_tb))
-        with log_path.open("a", encoding="utf-8") as f:
-            f.write(f"\n=== {datetime.now().isoformat(timespec='seconds')} ===\n{tb_text}")
-        if hasattr(self, "var_status"):
-            self.var_status.set(f"操作异常: {exc_val}（详情见 user_data/crash.log）")
+    def _on_character_change(self) -> None:
+        self._update_character_tip()
+        self._recalculate()
+
+    def _update_character_tip(self) -> None:
+        prof = CHARACTER_PROFILES.get(self.var_character.get(), CHARACTER_PROFILES["未指定"])
+        threat = " ⚠高抢拍威胁" if prof.early_snipe_threat else ""
+        self.lbl_char_tip.configure(text=f"角色[{prof.name}] {prof.trait}{threat}：{prof.hint}")
 
     # --- Capture, Calibration, Demo, Board Editing ---
     def open_calibrator(self) -> None:
@@ -826,6 +931,7 @@ class ZzzAuctionHudApp:
                     clues_crop=crops.get("clues"),
                     bid_crop=crops.get("current_bid"),
                 )
+                warns = validate_constraints_consistency(ocr_constraints, detected_blocks=len(self.blocks))
                 if ocr_constraints.ref_min is not None and ocr_constraints.ref_max is not None:
                     self.var_ref_range.set(
                         f"{fmt_coin(ocr_constraints.ref_min)}~{fmt_coin(ocr_constraints.ref_max)}"
@@ -833,9 +939,10 @@ class ZzzAuctionHudApp:
                 if ocr_bid is not None and ocr_bid > 0:
                     self.var_bid.set(str(int(ocr_bid)))
                 if ocr_constraints.raw_texts:
-                    ocr_msg = f" | OCR读到 {len(ocr_constraints.raw_texts)} 条线索"
+                    ocr_msg = f" | OCR {len(ocr_constraints.raw_texts)}条"
+                if warns:
+                    ocr_msg += f" (闸门拦截:{warns[0]})"
 
-            self._redraw_board_canvas()
             self._recalculate()
             src = f"游戏窗口({rect.width}x{rect.height})" if found_game else f"全屏({rect.width}x{rect.height})"
             self.var_status.set(f"已识图 [{src}] 检出 {len(self.blocks)} 块{ocr_msg}")
@@ -852,12 +959,9 @@ class ZzzAuctionHudApp:
         try:
             img = imread_unicode(Path(path_str))
             h, w = img.shape[:2]
-            # If full 16:9 screenshot, crop board region using ROI; otherwise parse whole image
             if w > 900 and h > 500:
                 rx, ry, rw, rh = self.roi.get_region("board")
-                x1, y1 = int(rx * w), int(ry * h)
-                x2, y2 = int((rx + rw) * w), int((ry + rh) * h)
-                board_img = img[y1:y2, x1:x2]
+                board_img = img[int(ry * h) : int((ry + rh) * h), int(rx * w) : int((rx + rw) * w)]
             else:
                 board_img = img
             parsed = self.parser.parse_image(board_img)
@@ -865,15 +969,13 @@ class ZzzAuctionHudApp:
             self._last_parsed = parsed
             self.grid = parsed.grid
             self.blocks = parsed.blocks
-            self._redraw_board_canvas()
             self._recalculate()
             self.var_status.set(f"已从图片识别 {len(self.blocks)} 块 ({Path(path_str).name})")
         except Exception as exc:
             messagebox.showerror("读取失败", str(exc))
 
     def load_demo_board(self) -> None:
-        demo_blocks, venue, bid, clue_cost, ref_str, clue_str = build_demo_scenario()
-        # Run through the real OpenCV visual parser using a rendered synthetic board!
+        demo_blocks, venue, bid, clue_cost, ref_str, clue_str, char_name = build_demo_scenario()
         synth_img = render_synthetic_board(demo_blocks, cols=self.cols, rows=self.rows, cell_px=48)
         parsed = self.parser.parse_image(synth_img)
         self._last_board_bgr = synth_img
@@ -881,14 +983,15 @@ class ZzzAuctionHudApp:
         self.grid = parsed.grid
         self.blocks = parsed.blocks
         self.var_venue.set(venue.value)
+        self.var_character.set(char_name)
+        self._update_character_tip()
         self.var_bid.set(str(int(bid)))
         self.var_clue_cost.set(str(int(clue_cost)))
         self.var_ref_range.set(ref_str)
         self.var_clue_text.set(clue_str)
-        self._redraw_board_canvas()
         self._recalculate()
         self.var_status.set(
-            f"演练局已加载：经 OpenCV 实测识别出 {len(self.blocks)} 个藏品块（可点击格子体验实时重算）"
+            f"341图鉴演练局已加载：识别出 {len(self.blocks)} 块（含 3×4 结构铁律 Z/S 锁定）"
         )
 
     def save_debug_capture(self) -> None:
@@ -911,7 +1014,6 @@ class ZzzAuctionHudApp:
     def clear_board(self) -> None:
         self.grid = [[Rarity.EMPTY for _ in range(self.cols)] for _ in range(self.rows)]
         self.blocks = []
-        self._redraw_board_canvas()
         self._recalculate()
         self.var_status.set("盘面已清空")
 
@@ -924,7 +1026,6 @@ class ZzzAuctionHudApp:
         idx = CLICK_CYCLE.index(cur) if cur in CLICK_CYCLE else 0
         self.grid[r][c] = CLICK_CYCLE[(idx + 1) % len(CLICK_CYCLE)]
         self.blocks = BoardParser.blocks_from_grid(self.grid)
-        self._redraw_board_canvas()
         self._recalculate()
 
     def _on_board_right_click(self, event: tk.Event) -> None:
@@ -934,7 +1035,6 @@ class ZzzAuctionHudApp:
             return
         self.grid[r][c] = Rarity.EMPTY
         self.blocks = BoardParser.blocks_from_grid(self.grid)
-        self._redraw_board_canvas()
         self._recalculate()
 
     def _redraw_board_canvas(self) -> None:
@@ -942,14 +1042,14 @@ class ZzzAuctionHudApp:
         cv.delete("all")
         px = self.cell_px
         risk_ids = {rf.block_id for rf in (self.last_result.risk_flags if self.last_result else [])}
+        ev_map = self.last_result.block_expected_values if self.last_result else {}
 
         for r in range(self.rows):
             for c in range(self.cols):
                 rarity = self.grid[r][c]
-                fill = RARITY_COLORS[rarity]
                 x1, y1 = c * px + 1, r * px + 1
                 x2, y2 = x1 + px - 2, y1 + px - 2
-                cv.create_rectangle(x1, y1, x2, y2, fill=fill, outline="#10151E", width=1)
+                cv.create_rectangle(x1, y1, x2, y2, fill=RARITY_COLORS[rarity], outline="#10151E", width=1)
 
         for blk in self.blocks:
             x1 = blk.col * px + 1
@@ -957,16 +1057,22 @@ class ZzzAuctionHudApp:
             x2 = (blk.col + blk.width) * px - 1
             y2 = (blk.row + blk.height) * px - 1
             is_risk = blk.block_id in risk_ids
-            outline = "#FF2E54" if is_risk else "#0D1015"
-            width = 2 if is_risk else 1
-            cv.create_rectangle(x1, y1, x2, y2, outline=outline, width=width)
+            cv.create_rectangle(x1, y1, x2, y2, outline="#FF2E54" if is_risk else "#0D1015", width=2 if is_risk else 1)
+
             tag = "?" if blk.rarity == Rarity.UNKNOWN else blk.rarity.value
+            ev_tuple = ev_map.get(blk.block_id)
+            if ev_tuple is not None and (blk.width >= 2 or blk.height >= 2):
+                ev_w = ev_tuple[0] / 10000.0
+                txt = f"{tag}\n{ev_w:.0f}w" if ev_w >= 1 else f"{tag}"
+            else:
+                txt = tag
             cv.create_text(
                 (x1 + x2) / 2,
                 (y1 + y2) / 2,
-                text=f"{tag}",
+                text=txt,
                 fill="#0D1015" if blk.rarity in (Rarity.S, Rarity.C, Rarity.UNKNOWN) else "#FFFFFF",
-                font=("Consolas", 8, "bold"),
+                font=("Consolas", 7, "bold"),
+                justify="center",
             )
 
         counts: Dict[Rarity, int] = {}
@@ -976,7 +1082,7 @@ class ZzzAuctionHudApp:
         self.lbl_block_summary.configure(text=f"{len(self.blocks)}块 " + " ".join(parts))
 
     # --- Valuation ---
-    def _build_constraints_from_ui(self) -> ClueConstraints:
+    def _build_constraints_from_ui(self) -> Tuple[ClueConstraints, List[str]]:
         lines: List[str] = []
         ref_txt = self.var_ref_range.get().strip()
         if ref_txt:
@@ -989,13 +1095,20 @@ class ZzzAuctionHudApp:
                 for sub in seg.split(";"):
                     if sub.strip():
                         lines.append(sub.strip())
-        return parse_clue_lines(lines)
+        c = parse_clue_lines(lines)
+        prof = CHARACTER_PROFILES.get(self.var_character.get())
+        if prof and prof.exclude_categories:
+            for cat in prof.exclude_categories:
+                if cat not in c.excluded_categories:
+                    c.excluded_categories.append(cat)
+        warns = validate_constraints_consistency(c, detected_blocks=len(self.blocks))
+        return c, warns
 
     def _recalculate(self) -> None:
         venue = Venue(self.var_venue.get())
         bid = parse_single_price(self.var_bid.get()) or 0.0
         clue_cost = parse_single_price(self.var_clue_cost.get()) or 0.0
-        constraints = self._build_constraints_from_ui()
+        constraints, gate_warns = self._build_constraints_from_ui()
 
         res = self.engine.evaluate(
             blocks=self.blocks,
@@ -1005,14 +1118,18 @@ class ZzzAuctionHudApp:
             clue_cost=clue_cost,
             num_samples=10000,
         )
+        if gate_warns:
+            res.notes.extend(gate_warns)
         self.last_result = res
 
+        self.lbl_bstar.configure(text=fmt_coin(res.optimal_bid_cap))
         self.lbl_p25.configure(text=fmt_coin(res.p25))
         self.lbl_p50.configure(text=fmt_coin(res.p50))
-        self.lbl_p625.configure(text=fmt_coin(res.p62_5))
+        self.lbl_jackpot.configure(text=f"{res.jackpot_4m_prob*100:.0f}%/{res.assassin_z_prob*100:.0f}%")
         self.lbl_range_stats.configure(
-            text=f"P10~P90: {fmt_coin(res.p10)} ~ {fmt_coin(res.p90)} | 均值: {fmt_coin(res.mean)} | 有效样本: {res.accepted_samples}"
+            text=f"P10~P90: {fmt_coin(res.p10)} ~ {fmt_coin(res.p90)} | 均值: {fmt_coin(res.mean)} | 样本: {res.accepted_samples}"
         )
+        self.lbl_bid_plan.configure(text=res.bid_button_plan)
 
         prob_color = STATUS_BUY if res.profit_prob >= 0.65 else (STATUS_CAUTION if res.profit_prob >= 0.45 else STATUS_PASS)
         self.lbl_profit_prob.configure(text=f"盈利概率: {res.profit_prob * 100:.1f}%", fg=prob_color)
@@ -1020,7 +1137,7 @@ class ZzzAuctionHudApp:
         ev_color = STATUS_BUY if res.expected_net_profit >= 0 else STATUS_PASS
         ev_sign = "+" if res.expected_net_profit > 0 else ""
         self.lbl_ev.configure(
-            text=f"期望净收: {ev_sign}{fmt_coin(res.expected_net_profit)} (CVaR10 {fmt_coin(res.cvar_10_net)})",
+            text=f"期望净收: {ev_sign}{fmt_coin(res.expected_net_profit)} | CVaR10 {fmt_coin(res.cvar_10_net)}",
             fg=ev_color,
         )
 
@@ -1030,18 +1147,76 @@ class ZzzAuctionHudApp:
         self.lbl_recommend.configure(text=res.recommendation + extra_note, bg=rec_bg, fg=rec_fg)
 
         if res.risk_flags:
-            reasons = "；".join(f.reason for f in res.risk_flags[:3])
-            self.lbl_risk.configure(text=f"⚠ 风险格预警({len(res.risk_flags)})：{reasons}", fg="#FB7185")
+            reasons = "；".join(f.reason for f in res.risk_flags[:2])
+            self.lbl_risk.configure(text=f"⚠ 风险雷达({len(res.risk_flags)})：{reasons}", fg="#FB7185")
         else:
-            self.lbl_risk.configure(text="风险提示：当前盘面未发现高方差雷区", fg=TEXT_MUTED)
+            self.lbl_risk.configure(text="风险雷达：当前盘面未发现高方差雷区", fg=TEXT_MUTED)
 
         self.lbl_mini.configure(
-            text=f"P25 {fmt_coin(res.p25)} | P50 {fmt_coin(res.p50)} | 胜率 {res.profit_prob*100:.0f}% | EV {ev_sign}{fmt_coin(res.expected_net_profit)}",
+            text=f"B* {fmt_coin(res.optimal_bid_cap)} | P50 {fmt_coin(res.p50)} | 胜率 {res.profit_prob*100:.0f}% | EV {ev_sign}{fmt_coin(res.expected_net_profit)}",
             fg=rec_fg,
         )
         self._redraw_board_canvas()
+        self._update_mirror_snapshot()
 
-    # --- Ledger & Calibration ---
+    def _update_mirror_snapshot(self) -> None:
+        """Build a thread-safe plain-dict snapshot on the Tk main thread for LAN Web Mirror."""
+        res = self.last_result
+        venue = Venue(self.var_venue.get())
+        ev_map = res.block_expected_values if res else {}
+        self._mirror_snapshot = {
+            "venue": venue.value,
+            "venue_label": VENUE_LABELS[venue],
+            "character": self.var_character.get(),
+            "optimal_bid_cap": res.optimal_bid_cap if res else 0.0,
+            "p10": res.p10 if res else 0.0,
+            "p25": res.p25 if res else 0.0,
+            "p50": res.p50 if res else 0.0,
+            "p90": res.p90 if res else 0.0,
+            "jackpot_4m_prob": res.jackpot_4m_prob if res else 0.0,
+            "assassin_z_prob": res.assassin_z_prob if res else 0.0,
+            "profit_prob": res.profit_prob if res else 0.0,
+            "expected_net_profit": res.expected_net_profit if res else 0.0,
+            "accepted_samples": res.accepted_samples if res else 0,
+            "bid_button_plan": res.bid_button_plan if res else "",
+            "recommendation": res.recommendation if res else "",
+            "recommendation_level": res.recommendation_level if res else "CAUTION",
+            "grid": [[cell.value for cell in row] for row in self.grid],
+            "blocks": [
+                {
+                    "id": b.block_id,
+                    "row": b.row,
+                    "col": b.col,
+                    "width": b.width,
+                    "height": b.height,
+                    "rarity": b.rarity.value,
+                    "ev": ev_map[b.block_id][0] if b.block_id in ev_map else None,
+                }
+                for b in self.blocks
+            ],
+            "ledger_summary": asdict(self.ledger.summarize()),
+        }
+
+    def _export_mirror_state(self) -> Dict[str, Any]:
+        return dict(self._mirror_snapshot)
+
+    # --- Ledger, Calibration & Strategy Backtest ---
+    def _run_backtest_popup(self) -> None:
+        venue = Venue(self.var_venue.get())
+        self.var_status.set(f"正在运行 {VENUE_LABELS[venue]} 100 局策略回测...")
+        self.root.update_idletasks()
+        report = self.engine.run_strategy_backtest(venue=venue, rounds=100)
+        lines = [f"【{VENUE_LABELS[venue]} · 341全图鉴 100局四人博弈回测】\n"]
+        for name, st in report.strategies.items():
+            lines.append(
+                f"• {name}\n"
+                f"  累计净利: {'+' if st['net'] >= 0 else ''}{fmt_coin(st['net'])} | "
+                f"场均: {'+' if st['avg_net'] >= 0 else ''}{fmt_coin(st['avg_net'])} | "
+                f"得标率: {st['win_rate']*100:.0f}% | 吃返还次数: {int(st['rebates'])}"
+            )
+        self.var_status.set("100 局策略回测完成")
+        messagebox.showinfo("100 局策略回测结果", "\n".join(lines))
+
     def _record_ledger_entry(self) -> None:
         venue = self.var_venue.get()
         outcome = self.var_led_outcome.get()
@@ -1058,7 +1233,7 @@ class ZzzAuctionHudApp:
             bid_price=bid,
             actual_value=actual,
             rebate_received=rebate,
-            character=self.var_led_char.get(),
+            character=self.var_character.get(),
             predicted_p50=p50,
             notes=self.var_led_note.get(),
         )
@@ -1076,7 +1251,7 @@ class ZzzAuctionHudApp:
             venue = Venue(self.var_venue.get())
             self.catalog.record_observation(venue=venue, rarity=rarity, area=area, observed_price=price)
             self.lbl_cal_info.configure(
-                text=f"先验自校准（已学习 {self.catalog.observation_count()} 条单品样本）"
+                text=f"先验自校准（341图鉴基线 + 已学习 {self.catalog.observation_count()} 条单品样本）"
             )
             self.var_cal_price.set("")
             self._recalculate()
@@ -1125,11 +1300,13 @@ class ZzzAuctionHudApp:
                     f"{'+' if rec.net_profit > 0 else ''}{fmt_coin(rec.net_profit)}",
                 ),
             )
+        if self.last_result is not None:
+            self._update_mirror_snapshot()
 
     def _draw_profit_chart(self, records) -> None:
         cv = self.profit_chart
         cv.delete("all")
-        w = max(360, int(cv.winfo_width() or 380))
+        w = max(360, int(cv.winfo_width() or 395))
         h = 48
         mid_y = h // 2
         cv.create_line(4, mid_y, w - 4, mid_y, fill="#263042", width=1)
@@ -1144,10 +1321,7 @@ class ZzzAuctionHudApp:
             cx = 8 + (i + 0.5) * slot_w
             bh = (abs(rec.net_profit) / max_abs) * (mid_y - 5)
             color = STATUS_BUY if rec.net_profit >= 0 else STATUS_PASS
-            if rec.net_profit >= 0:
-                y1, y2 = mid_y - max(2.0, bh), mid_y
-            else:
-                y1, y2 = mid_y, mid_y + max(2.0, bh)
+            y1, y2 = (mid_y - max(2.0, bh), mid_y) if rec.net_profit >= 0 else (mid_y, mid_y + max(2.0, bh))
             cv.create_rectangle(cx - bar_w / 2, y1, cx + bar_w / 2, y2, fill=color, outline="")
 
     def _delete_selected_match(self) -> None:
@@ -1199,6 +1373,7 @@ class ZzzAuctionHudApp:
 
     def _on_close(self) -> None:
         self.auto_poll = False
+        self.web_mirror.stop()
         self.hotkeys.stop()
         self.root.destroy()
 

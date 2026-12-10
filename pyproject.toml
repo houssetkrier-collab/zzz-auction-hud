@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zzz-auction-hud"
-version = "0.1.1"
+version = "0.2.0"
 description = "External screen-reading valuation HUD and income ledger for Zenless Zone Zero Auction Tycoon"
 readme = "README.md"
 license = { file = "LICENSE" }

@@ -1,4 +1,4 @@
-"""Item catalog loader, external JSON/CSV importer, and Bayesian prior calibration."""
+"""341-item catalog loader, structural shape filtering, external importer, and Bayesian calibration."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import csv
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from .models import CatalogItem, Rarity, Venue
 
@@ -18,10 +18,11 @@ class VenueConfig:
     rarity_priors: Dict[Rarity, float]
     price_scale: float
     overbid_rebate_rate: float
+    bid_steps: Tuple[float, float] = (500000.0, 2000000.0)
 
 
 class ItemCatalog:
-    """Manages item price priors, external catalog imports, and post-match calibration."""
+    """Manages the 341-item catalog, structural shape rules, imports, and Bayesian calibration."""
 
     def __init__(
         self,
@@ -32,7 +33,6 @@ class ItemCatalog:
         self.items: List[CatalogItem] = list(items)
         self.venues: Dict[Venue, VenueConfig] = dict(venues)
         self.learned_path = learned_path
-        # Key: "<venue>|<rarity>|<area>" -> {"count": int, "sum_price": float, "sum_sq": float}
         self._observations: Dict[str, Dict[str, float]] = {}
         if learned_path and learned_path.exists():
             self._load_learned(learned_path)
@@ -54,12 +54,15 @@ class ItemCatalog:
             priors = {Rarity(rk): float(rv) for rk, rv in cfg["rarity_priors"].items()}
             total = sum(priors.values()) or 1.0
             priors = {k: val / total for k, val in priors.items()}
+            steps_raw = cfg.get("bid_steps", [500000, 2000000])
+            steps = (float(steps_raw[0]), float(steps_raw[1])) if len(steps_raw) >= 2 else (500000.0, 2000000.0)
             venues[v] = VenueConfig(
                 venue=v,
                 label=str(cfg.get("label", key)),
                 rarity_priors=priors,
                 price_scale=float(cfg.get("price_scale", 1.0)),
-                overbid_rebate_rate=float(cfg.get("overbid_rebate_rate", 0.15)),
+                overbid_rebate_rate=float(cfg.get("overbid_rebate_rate", 0.25)),
+                bid_steps=steps,
             )
 
         items = [cls._parse_item(entry) for entry in raw.get("items", [])]
@@ -91,7 +94,7 @@ class ItemCatalog:
         )
 
     def import_external(self, file_path: Path, replace: bool = True) -> int:
-        """Import a community JSON or CSV catalog file matching the open schema."""
+        """Import an external JSON or CSV catalog file matching the open schema."""
         suffix = file_path.suffix.lower()
         imported: List[CatalogItem] = []
 
@@ -124,46 +127,77 @@ class ItemCatalog:
     def get_venue(self, venue: Venue) -> VenueConfig:
         return self.venues[venue]
 
+    def valid_rarities_for_shape(
+        self,
+        width: int,
+        height: int,
+        excluded_categories: Sequence[str] = (),
+        allow_rotation: bool = True,
+    ) -> Set[Rarity]:
+        """Return rarities that structurally exist for (width, height) in the loaded catalog.
+
+        Enforces real catalog structural invariants automatically (e.g., 3x4/4x3 are Z/S only,
+        3x3 has zero Z-rank items in the 341-item catalog).
+        """
+        dims = {(width, height)}
+        if allow_rotation:
+            dims.add((height, width))
+        excl = set(excluded_categories)
+        found = {
+            it.rarity
+            for it in self.items
+            if (it.width, it.height) in dims and it.category not in excl
+        }
+        return found if found else set(Rarity.item_rarities())
+
     def candidates_for(
         self,
         rarity: Rarity,
         width: int,
         height: int,
         category: Optional[str] = None,
+        excluded_categories: Sequence[str] = (),
         allow_rotation: bool = True,
     ) -> List[CatalogItem]:
-        """Return matching catalog candidates with graceful area fallback."""
+        """Return matching catalog candidates with graceful fallback."""
         dims = {(width, height)}
         if allow_rotation:
             dims.add((height, width))
+        excl = set(excluded_categories)
 
-        # 1) Exact rarity + shape (+ category)
+        # 1) Exact rarity + shape (+ category) excluding banned categories
         exact = [
             it
             for it in self.items
             if it.rarity == rarity
             and (it.width, it.height) in dims
+            and it.category not in excl
             and (category is None or it.category == category)
         ]
         if exact:
             return exact
 
-        # 2) Exact rarity + shape (ignore category)
-        if category is not None:
-            shape_only = [
-                it for it in self.items if it.rarity == rarity and (it.width, it.height) in dims
-            ]
-            if shape_only:
-                return shape_only
+        # 2) Exact rarity + shape (relax category filter)
+        shape_only = [
+            it
+            for it in self.items
+            if it.rarity == rarity and (it.width, it.height) in dims and it.category not in excl
+        ]
+        if shape_only:
+            return shape_only
 
-        # 3) Exact rarity + same cell area
+        # 3) Exact rarity + same area
         target_area = max(1, width * height)
-        same_area = [it for it in self.items if it.rarity == rarity and it.area == target_area]
+        same_area = [
+            it for it in self.items if it.rarity == rarity and it.area == target_area and it.category not in excl
+        ]
         if same_area:
             return same_area
 
         # 4) Exact rarity + closest area
-        by_rarity = [it for it in self.items if it.rarity == rarity]
+        by_rarity = [it for it in self.items if it.rarity == rarity and it.category not in excl]
+        if not by_rarity:
+            by_rarity = [it for it in self.items if it.rarity == rarity]
         if by_rarity:
             min_diff = min(abs(it.area - target_area) for it in by_rarity)
             return [it for it in by_rarity if abs(it.area - target_area) == min_diff]
@@ -176,7 +210,7 @@ class ItemCatalog:
         venue: Venue,
         prior_strength: float = 5.0,
     ) -> Tuple[float, float]:
-        """Compute venue-scaled price bounds blended with post-match observations."""
+        """Compute venue-scaled price bounds blended with empirical Bayes observations."""
         scale = self.venues[venue].price_scale
         base_min = item.price_min * scale
         base_max = item.price_max * scale
@@ -188,10 +222,11 @@ class ItemCatalog:
 
         n = obs["count"]
         obs_mean = obs["sum_price"] / n
-        # Empirical Bayes shrinkage toward prior midpoint
         blended_mid = (prior_strength * base_mid + n * obs_mean) / (prior_strength + n)
+        if base_max <= base_min + 1e-6:
+            return max(100.0, blended_mid), max(100.0, blended_mid)
+
         ratio = blended_mid / base_mid if base_mid > 0 else 1.0
-        # Narrow spread slightly as more observations arrive, keeping a safe floor
         half_span = 0.5 * (base_max - base_min) * ratio
         shrink = max(0.55, 1.0 / (1.0 + 0.05 * n))
         return max(100.0, blended_mid - half_span * shrink), max(200.0, blended_mid + half_span * shrink)
@@ -204,7 +239,6 @@ class ItemCatalog:
         observed_price: float,
         save: bool = True,
     ) -> None:
-        """Record an observed settlement item value to calibrate future predictions."""
         if rarity not in Rarity.item_rarities() or observed_price <= 0:
             return
         key = self._obs_key(venue, rarity, max(1, area))

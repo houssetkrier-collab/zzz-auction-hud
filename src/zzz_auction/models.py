@@ -1,4 +1,4 @@
-"""Core data models for ZZZ Auction HUD."""
+"""Core data models for ZZZ Auction HUD v0.2."""
 
 from __future__ import annotations
 
@@ -20,6 +20,14 @@ class Rarity(str, Enum):
     def item_rarities(cls) -> Tuple["Rarity", ...]:
         return (cls.C, cls.B, cls.A, cls.S, cls.Z)
 
+
+RARITY_ORDER: Dict[Rarity, int] = {
+    Rarity.C: 0,
+    Rarity.B: 1,
+    Rarity.A: 2,
+    Rarity.S: 3,
+    Rarity.Z: 4,
+}
 
 RARITY_COLORS: Dict[Rarity, str] = {
     Rarity.EMPTY: "#1A1F29",
@@ -52,6 +60,32 @@ VENUE_LABELS: Dict[Venue, str] = {
     Venue.PUBLIC: "大众场",
     Venue.NOUVEAU: "新贵场",
     Venue.TYCOON: "富豪场",
+}
+
+
+@dataclass(frozen=True)
+class CharacterProfile:
+    name: str
+    trait: str
+    hint: str
+    exclude_categories: Tuple[str, ...] = ()
+    early_snipe_threat: bool = False
+
+
+CHARACTER_PROFILES: Dict[str, CharacterProfile] = {
+    "未指定": CharacterProfile("未指定", "通用模式", "未应用特定角色先验"),
+    "卡芙卡": CharacterProfile("卡芙卡", "R1 锁定 Z 级总数", "开局先填入 Z=N，精准排除无Z低价值局"),
+    "叶瞬光": CharacterProfile("叶瞬光", "R1~R3 品类逐轮排空", "可在排除品类栏勾选已排空品类大幅收窄区间"),
+    "星见雅": CharacterProfile("星见雅", "R1~R3 排空 C/B/A", "前3轮快速筛掉低品质，剩余未知块高概率为S/Z"),
+    "挽昼": CharacterProfile("挽昼", "高星线索(4★+)", "优先买高星「单格均价」与「总价」神级线索"),
+    "蕾米埃尔": CharacterProfile("蕾米埃尔", "R4 品质全显", "R4盘面品质全明，切记结合20w Z刺客防被顶高"),
+    "薇薇安": CharacterProfile("薇薇安", "R2/R3 线索窃取", "偷到对手高价值线索后立刻录入实现信息差碾压"),
+    "南宫羽": CharacterProfile("南宫羽", "R1 灰框限 {3,5}", "结合灰框占格特征快速推算大件位置"),
+    "佩洛伊斯": CharacterProfile("佩洛伊斯", "累计3次免费线索", "线索沉没成本更低，更容易打出正期望收益"),
+    "艾莲": CharacterProfile("艾莲", "R2 排空收藏纪念", "已自动提示排除「收藏纪念」品类", exclude_categories=("收藏纪念",)),
+    "赛维里安": CharacterProfile("赛维里安", "拍得线索 +2 完整", "单品锁定更多，直接点棋盘更新精确价值"),
+    "菲欧妮": CharacterProfile("菲欧妮", "R2~R4 高抢拍威胁", "注意对手可能提前抢拍，低于B*时果断压价", early_snipe_threat=True),
+    "妮可": CharacterProfile("妮可", "R4 已知品质全轮廓", "R4可精准按轮廓×品质查341全图鉴候选"),
 }
 
 
@@ -110,9 +144,14 @@ class ClueConstraints:
     exact_rarity_counts: Dict[Rarity, int] = field(default_factory=dict)
     min_rarity_counts: Dict[Rarity, int] = field(default_factory=dict)
     max_rarity_counts: Dict[Rarity, int] = field(default_factory=dict)
+    max_rarity_cap: Optional[Rarity] = None
+    rarity_tile_counts: Dict[Rarity, int] = field(default_factory=dict)
+    rarity_value_ranges: Dict[Rarity, Tuple[float, float]] = field(default_factory=dict)
     total_items_exact: Optional[int] = None
     total_items_range: Optional[Tuple[int, int]] = None
     avg_price_range: Optional[Tuple[float, float]] = None
+    avg_price_per_tile_range: Optional[Tuple[float, float]] = None
+    excluded_categories: List[str] = field(default_factory=list)
     raw_texts: List[str] = field(default_factory=list)
 
 
@@ -151,10 +190,22 @@ class ValuationResult:
     expected_net_profit: float
     cvar_10_net: float
     estimated_pass_rebate: float
+    optimal_bid_cap: float  # B* from 1.25x asymmetric overbid refund game-theoretic model
+    jackpot_4m_prob: float  # Posterior probability of hitting a >= 4,000,000 jackpot item
+    assassin_z_prob: float  # Posterior probability of hitting a <= 300,000 Z-rank trap
+    bid_button_plan: str
     recommendation: str
     recommendation_level: str  # "BUY" | "CAUTION" | "PASS"
+    block_expected_values: Dict[int, Tuple[float, float, float]] = field(default_factory=dict)
     risk_flags: List[RiskFlag] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
+
+
+@dataclass
+class BacktestReport:
+    venue: Venue
+    rounds: int
+    strategies: Dict[str, Dict[str, float]]
 
 
 @dataclass

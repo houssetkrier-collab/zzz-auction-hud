@@ -1,9 +1,10 @@
-"""CLI entry point supporting HUD launch, demo mode, offline image evaluation, and catalog import."""
+"""CLI entry point supporting HUD launch, demo, offline image eval, backtest, and catalog validation."""
 
 from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import asdict
 from pathlib import Path
 from typing import List, Optional
 
@@ -12,7 +13,12 @@ from .engine import ValuationEngine
 from .models import Venue
 from .vision.board_parser import BoardParser
 from .vision.capture import RoiConfig, imread_unicode
-from .vision.ocr_clues import ClueOcrReader, parse_clue_lines, parse_single_price
+from .vision.ocr_clues import (
+    ClueOcrReader,
+    parse_clue_lines,
+    parse_single_price,
+    validate_constraints_consistency,
+)
 
 
 def run_offline_eval(
@@ -48,6 +54,7 @@ def run_offline_eval(
             all_lines.extend(ocr.read_lines(crop))
 
     constraints = parse_clue_lines(all_lines)
+    warns = validate_constraints_consistency(constraints, detected_blocks=len(parsed.blocks))
     bid = parse_single_price(bid_str) or 0.0
     clue_cost = parse_single_price(clue_cost_str) or 0.0
     res = engine.evaluate(
@@ -60,9 +67,11 @@ def run_offline_eval(
 
     output = {
         "venue": res.venue.value,
+        "catalog_items": len(catalog.items),
         "detected_blocks": res.block_count,
         "accepted_samples": res.accepted_samples,
         "used_fallback": res.used_fallback,
+        "optimal_bid_cap_b_star": round(res.optimal_bid_cap, 1),
         "quantiles": {
             "p10": round(res.p10, 1),
             "p25_safe": round(res.p25, 1),
@@ -71,13 +80,17 @@ def run_offline_eval(
             "p90": round(res.p90, 1),
             "mean": round(res.mean, 1),
         },
+        "jackpot_4m_prob": round(res.jackpot_4m_prob, 4),
+        "assassin_z_prob": round(res.assassin_z_prob, 4),
         "profit_prob": round(res.profit_prob, 4),
         "expected_net_profit": round(res.expected_net_profit, 1),
         "cvar_10_net": round(res.cvar_10_net, 1),
         "estimated_pass_rebate": round(res.estimated_pass_rebate, 1),
+        "bid_button_plan": res.bid_button_plan,
         "recommendation_level": res.recommendation_level,
         "recommendation": res.recommendation,
         "risk_flags": [rf.reason for rf in res.risk_flags],
+        "consistency_warnings": warns,
     }
     print(json.dumps(output, ensure_ascii=False, indent=2))
     return 0
@@ -86,22 +99,19 @@ def run_offline_eval(
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         prog="zzz-auction-hud",
-        description="ZZZ Auction Tycoon external valuation HUD & income ledger.",
+        description="ZZZ Auction Tycoon v0.2 external valuation HUD, 1.25x game-theory solver & income ledger.",
     )
-    ap.add_argument("--demo", action="store_true", help="Launch HUD with a synthetic Tycoon demo board")
+    ap.add_argument("--demo", action="store_true", help="Launch HUD with a 341-catalog Tycoon demo board")
     ap.add_argument("--eval-image", type=Path, default=None, help="Run headless valuation on a board screenshot")
     ap.add_argument("--full-screenshot", action="store_true", help="Crop board via ROI config instead of treating image as board crop")
     ap.add_argument("--venue", choices=["public", "nouveau", "tycoon"], default="tycoon")
-    ap.add_argument("--bid", default="0", help="Current highest bid (e.g. 220000 or 22万)")
+    ap.add_argument("--bid", default="0", help="Current highest bid (e.g. 2400000 or 240万)")
     ap.add_argument("--clue-cost", default="0", help="Clue cost spent so far")
-    ap.add_argument("--clue", action="append", default=[], help="Clue text (repeatable, e.g. --clue 'Z=2' --clue '18万~46万')")
+    ap.add_argument("--clue", action="append", default=[], help="Clue text (repeatable, e.g. --clue 'Z=2' --clue '单格均价10万')")
     ap.add_argument("--catalog", type=Path, default=None, help="Custom JSON catalog path")
-    ap.add_argument(
-        "--validate-catalog",
-        type=Path,
-        default=None,
-        help="Validate an external JSON/CSV catalog file and print rarity breakdown",
-    )
+    ap.add_argument("--validate-catalog", type=Path, default=None, help="Validate an external JSON/CSV catalog file")
+    ap.add_argument("--backtest", action="store_true", help="Run N-round strategy backtest on the 341-item catalog")
+    ap.add_argument("--rounds", type=int, default=100, help="Number of rounds for --backtest")
     args = ap.parse_args(argv)
 
     if args.validate_catalog is not None:
@@ -122,6 +132,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 indent=2,
             )
         )
+        return 0
+
+    if args.backtest:
+        cat = ItemCatalog.load_default(catalog_path=args.catalog)
+        engine = ValuationEngine(cat, seed=2026)
+        report = engine.run_strategy_backtest(venue=Venue(args.venue), rounds=max(10, args.rounds))
+        print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
         return 0
 
     if args.eval_image is not None:

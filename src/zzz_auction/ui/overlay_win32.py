@@ -1,4 +1,4 @@
-"""Win32 overlay helpers: DPI awareness, topmost, and click-through toggle."""
+"""Win32 overlay helpers: DPI awareness, click-through, and anti-capture display affinity."""
 
 from __future__ import annotations
 
@@ -12,13 +12,15 @@ except ImportError:
     win32con = None
     win32gui = None
 
+WDA_NONE = 0x00000000
+WDA_EXCLUDEFROMCAPTURE = 0x00000011
+
 
 def enable_dpi_awareness() -> None:
     """Prevent Windows display scaling from misaligning screen capture coordinates."""
     if sys.platform != "win32":
         return
     try:
-        # Per-Monitor V2 DPI Awareness (-4)
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
         return
     except Exception:
@@ -57,5 +59,21 @@ def set_click_through(tk_window, enabled: bool) -> bool:
             ex_style &= ~win32con.WS_EX_TRANSPARENT
         win32gui.SetWindowLong(hwnd, win32con.GWL_EXSTYLE, ex_style)
         return True
+    except Exception:
+        return False
+
+
+def set_exclude_from_capture(tk_window, enabled: bool) -> bool:
+    """Hide HUD from screen captures/recordings (WDA_EXCLUDEFROMCAPTURE, Win10 2004+).
+
+    Ensures pressing F9 never accidentally captures the HUD itself even when placed over the board.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        tk_window.update_idletasks()
+        hwnd = _resolve_top_hwnd(tk_window)
+        affinity = WDA_EXCLUDEFROMCAPTURE if enabled else WDA_NONE
+        return bool(ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, affinity))
     except Exception:
         return False
