@@ -175,7 +175,8 @@ class ScreenCapturer:
         h = max(2, y2 - y1)
 
         if mss is not None:
-            with mss.mss() as sct:
+            mss_cls = getattr(mss, "MSS", mss.mss)
+            with mss_cls() as sct:
                 raw = sct.grab({"left": x1, "top": y1, "width": w, "height": h})
                 arr = np.asarray(raw, dtype=np.uint8)
                 return arr[:, :, :3].copy()  # BGRA -> BGR
