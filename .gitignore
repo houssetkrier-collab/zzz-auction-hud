@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+user_data/
+*.db
+*.sqlite3
+config/roi_profile.json
+data/learned_priors.json
+debug_captures/

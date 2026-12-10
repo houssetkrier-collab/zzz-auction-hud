@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "source_note": "Open-source statistical prior baseline for Zenless Zone Zero Auction Tycoon (no game assets or extracted client tables). Import community JSON/CSV catalogs or enable post-match calibration to refine exact values.",
+  "venues": {
+    "public": {
+      "label": "大众场",
+      "rarity_priors": {
+        "C": 0.42,
+        "B": 0.32,
+        "A": 0.17,
+        "S": 0.07,
+        "Z": 0.02
+      },
+      "price_scale": 0.45,
+      "overbid_rebate_rate": 0.12
+    },
+    "nouveau": {
+      "label": "新贵场",
+      "rarity_priors": {
+        "C": 0.25,
+        "B": 0.30,
+        "A": 0.24,
+        "S": 0.15,
+        "Z": 0.06
+      },
+      "price_scale": 0.78,
+      "overbid_rebate_rate": 0.15
+    },
+    "tycoon": {
+      "label": "富豪场",
+      "rarity_priors": {
+        "C": 0.14,
+        "B": 0.22,
+        "A": 0.26,
+        "S": 0.24,
+        "Z": 0.14
+      },
+      "price_scale": 1.0,
+      "overbid_rebate_rate": 0.18
+    }
+  },
+  "items": [
+    {"id": "c_1x1_trinket", "name": "C级小摆件(1x1)", "rarity": "C", "width": 1, "height": 1, "category": "杂项", "price_min": 1800, "price_max": 4200, "weight": 1.2},
+    {"id": "c_1x1_tape", "name": "C级老旧磁带(1x1)", "rarity": "C", "width": 1, "height": 1, "category": "音像", "price_min": 2200, "price_max": 4800, "weight": 1.0},
+    {"id": "c_1x2_tool", "name": "C级实用工具(1x2)", "rarity": "C", "width": 1, "height": 2, "category": "机械", "price_min": 3200, "price_max": 6800, "weight": 1.1},
+    {"id": "c_2x1_poster", "name": "C级街区海报(2x1)", "rarity": "C", "width": 2, "height": 1, "category": "艺术", "price_min": 3000, "price_max": 6500, "weight": 1.0},
+    {"id": "c_2x2_crate", "name": "C级旧货盲箱(2x2)", "rarity": "C", "width": 2, "height": 2, "category": "杂项", "price_min": 5500, "price_max": 10500, "weight": 0.9},
+    {"id": "c_1x3_pipe", "name": "C级工业组件(1x3)", "rarity": "C", "width": 1, "height": 3, "category": "机械", "price_min": 4500, "price_max": 8800, "weight": 0.7},
+
+    {"id": "b_1x1_badge", "name": "B级纪念徽章(1x1)", "rarity": "B", "width": 1, "height": 1, "category": "潮玩", "price_min": 5000, "price_max": 9800, "weight": 1.0},
+    {"id": "b_1x2_vinyl", "name": "B级精装唱片(1x2)", "rarity": "B", "width": 1, "height": 2, "category": "音像", "price_min": 7500, "price_max": 14500, "weight": 1.1},
+    {"id": "b_2x1_figurine", "name": "B级邦布手办(2x1)", "rarity": "B", "width": 2, "height": 1, "category": "潮玩", "price_min": 8000, "price_max": 15000, "weight": 1.1},
+    {"id": "b_2x2_console", "name": "B级复古主机(2x2)", "rarity": "B", "width": 2, "height": 2, "category": "机械", "price_min": 11500, "price_max": 21000, "weight": 1.0},
+    {"id": "b_2x3_sculpture", "name": "B级街区雕像(2x3)", "rarity": "B", "width": 2, "height": 3, "category": "艺术", "price_min": 14500, "price_max": 26000, "weight": 0.8},
+    {"id": "b_1x3_board", "name": "B级涂鸦滑板(1x3)", "rarity": "B", "width": 1, "height": 3, "category": "潮玩", "price_min": 9500, "price_max": 18000, "weight": 0.9},
+
+    {"id": "a_1x1_gem", "name": "A级以太结晶(1x1)", "rarity": "A", "width": 1, "height": 1, "category": "古董", "price_min": 12000, "price_max": 22500, "weight": 0.9},
+    {"id": "a_1x2_camera", "name": "A级典藏胶片机(1x2)", "rarity": "A", "width": 1, "height": 2, "category": "机械", "price_min": 17000, "price_max": 31000, "weight": 1.1},
+    {"id": "a_2x1_record", "name": "A级限量母带(2x1)", "rarity": "A", "width": 2, "height": 1, "category": "音像", "price_min": 16500, "price_max": 30000, "weight": 1.0},
+    {"id": "a_2x2_watch", "name": "A级精密怀表套装(2x2)", "rarity": "A", "width": 2, "height": 2, "category": "古董", "price_min": 24000, "price_max": 42000, "weight": 1.2},
+    {"id": "a_2x3_painting", "name": "A级旧都画作(2x3)", "rarity": "A", "width": 2, "height": 3, "category": "艺术", "price_min": 29000, "price_max": 52000, "weight": 0.9},
+    {"id": "a_3x2_model", "name": "A级重工模型(3x2)", "rarity": "A", "width": 3, "height": 2, "category": "机械", "price_min": 28000, "price_max": 50000, "weight": 0.9},
+    {"id": "a_3x3_armor", "name": "A级典藏展柜(3x3)", "rarity": "A", "width": 3, "height": 3, "category": "古董", "price_min": 36000, "price_max": 64000, "weight": 0.7},
+
+    {"id": "s_1x1_ring", "name": "S级秘藏印章(1x1)", "rarity": "S", "width": 1, "height": 1, "category": "古董", "price_min": 26000, "price_max": 48000, "weight": 0.8},
+    {"id": "s_1x2_core", "name": "S级高频驱动核(1x2)", "rarity": "S", "width": 1, "height": 2, "category": "机械", "price_min": 34000, "price_max": 62000, "weight": 1.0},
+    {"id": "s_2x1_gold_tape", "name": "S级黄金签名版(2x1)", "rarity": "S", "width": 2, "height": 1, "category": "音像", "price_min": 33000, "price_max": 60000, "weight": 1.0},
+    {"id": "s_2x2_crown", "name": "S级新艾利都冠冕(2x2)", "rarity": "S", "width": 2, "height": 2, "category": "古董", "price_min": 46000, "price_max": 82000, "weight": 1.2},
+    {"id": "s_2x3_statue", "name": "S级大师级雕塑(2x3)", "rarity": "S", "width": 2, "height": 3, "category": "艺术", "price_min": 54000, "price_max": 96000, "weight": 1.0},
+    {"id": "s_3x2_engine", "name": "S级原型引擎(3x2)", "rarity": "S", "width": 3, "height": 2, "category": "机械", "price_min": 52000, "price_max": 92000, "weight": 1.0},
+    {"id": "s_3x3_relic", "name": "S级空洞仪轨器(3x3)", "rarity": "S", "width": 3, "height": 3, "category": "古董", "price_min": 68000, "price_max": 118000, "weight": 0.8},
+    {"id": "s_2x4_guitar", "name": "S级传奇电吉他(2x4)", "rarity": "S", "width": 2, "height": 4, "category": "音像", "price_min": 60000, "price_max": 108000, "weight": 0.7},
+
+    {"id": "z_1x1_assassin", "name": "Z级高波动奇物(刺客风险/1x1)", "rarity": "Z", "width": 1, "height": 1, "category": "秘宝", "price_min": 18000, "price_max": 95000, "weight": 0.9},
+    {"id": "z_1x2_shard", "name": "Z级骸影残片(1x2)", "rarity": "Z", "width": 1, "height": 2, "category": "秘宝", "price_min": 48000, "price_max": 125000, "weight": 1.0},
+    {"id": "z_2x1_dagger", "name": "Z级诡域秘钥(2x1)", "rarity": "Z", "width": 2, "height": 1, "category": "秘宝", "price_min": 52000, "price_max": 130000, "weight": 1.0},
+    {"id": "z_2x2_core", "name": "Z级异化核心(2x2)", "rarity": "Z", "width": 2, "height": 2, "category": "秘宝", "price_min": 78000, "price_max": 168000, "weight": 1.2},
+    {"id": "z_2x2_trap", "name": "Z级伪典藏(低价刺客/2x2)", "rarity": "Z", "width": 2, "height": 2, "category": "艺术", "price_min": 24000, "price_max": 58000, "weight": 0.55},
+    {"id": "z_2x3_monolith", "name": "Z级旧文明碑铭(2x3)", "rarity": "Z", "width": 2, "height": 3, "category": "古董", "price_min": 96000, "price_max": 205000, "weight": 1.0},
+    {"id": "z_3x2_mecha", "name": "Z级初代原型机甲(3x2)", "rarity": "Z", "width": 3, "height": 2, "category": "机械", "price_min": 102000, "price_max": 215000, "weight": 1.0},
+    {"id": "z_3x3_treasure", "name": "Z级镇馆孤品(3x3)", "rarity": "Z", "width": 3, "height": 3, "category": "秘宝", "price_min": 135000, "price_max": 285000, "weight": 0.9},
+    {"id": "z_3x4_grand", "name": "Z级传世穹顶藏品(3x4)", "rarity": "Z", "width": 3, "height": 4, "category": "艺术", "price_min": 165000, "price_max": 340000, "weight": 0.6}
+  ]
+}
