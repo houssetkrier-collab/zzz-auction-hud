@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -135,12 +137,16 @@ class ScreenCapturer:
             low = title.lower()
             if any(k in low for k in keywords):
                 try:
+                    if win32gui.IsIconic(hwnd):
+                        return
                     c_left, c_top, c_right, c_bottom = win32gui.GetClientRect(hwnd)
                     w = c_right - c_left
                     h = c_bottom - c_top
                     if w < 300 or h < 200:
                         return
                     sx, sy = win32gui.ClientToScreen(hwnd, (0, 0))
+                    if sx < -10000 or sy < -10000:
+                        return
                     matched.append(WindowRect(left=sx, top=sy, width=w, height=h, title=title))
                 except Exception:
                     return
@@ -157,6 +163,30 @@ class ScreenCapturer:
         return matched[0]
 
     def primary_screen_rect(self) -> WindowRect:
+        """Query primary monitor geometry without performing a full screen capture."""
+        if mss is not None:
+            try:
+                mss_cls = getattr(mss, "MSS", mss.mss)
+                with mss_cls() as sct:
+                    mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+                    return WindowRect(
+                        left=int(mon["left"]),
+                        top=int(mon["top"]),
+                        width=int(mon["width"]),
+                        height=int(mon["height"]),
+                        title="PrimaryScreen",
+                    )
+            except Exception:
+                pass
+        if sys.platform == "win32":
+            try:
+                user32 = ctypes.windll.user32
+                w = int(user32.GetSystemMetrics(0))
+                h = int(user32.GetSystemMetrics(1))
+                if w > 0 and h > 0:
+                    return WindowRect(left=0, top=0, width=w, height=h, title="PrimaryScreen")
+            except Exception:
+                pass
         img = ImageGrab.grab()
         w, h = img.size
         return WindowRect(left=0, top=0, width=w, height=h, title="PrimaryScreen")
@@ -169,21 +199,33 @@ class ScreenCapturer:
         return self.primary_screen_rect(), False
 
     def capture_bbox(self, bbox: Tuple[int, int, int, int]) -> np.ndarray:
-        """Capture absolute screen bbox (x1, y1, x2, y2) as BGR numpy array."""
+        """Capture absolute screen bbox (x1, y1, x2, y2) as BGR numpy array with fallback."""
         x1, y1, x2, y2 = bbox
         w = max(2, x2 - x1)
         h = max(2, y2 - y1)
+        errors: List[str] = []
 
         if mss is not None:
-            mss_cls = getattr(mss, "MSS", mss.mss)
-            with mss_cls() as sct:
-                raw = sct.grab({"left": x1, "top": y1, "width": w, "height": h})
-                arr = np.asarray(raw, dtype=np.uint8)
-                return arr[:, :, :3].copy()  # BGRA -> BGR
+            try:
+                mss_cls = getattr(mss, "MSS", mss.mss)
+                with mss_cls() as sct:
+                    raw = sct.grab({"left": x1, "top": y1, "width": w, "height": h})
+                    arr = np.asarray(raw, dtype=np.uint8)
+                    return arr[:, :, :3].copy()  # BGRA -> BGR
+            except Exception as exc:
+                errors.append(f"mss: {exc}")
 
-        pil_img = ImageGrab.grab(bbox=(x1, y1, x2, y2), all_screens=True)
-        rgb = np.asarray(pil_img, dtype=np.uint8)
-        return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        try:
+            pil_img = ImageGrab.grab(bbox=(x1, y1, x2, y2), all_screens=True)
+            rgb = np.asarray(pil_img, dtype=np.uint8)
+            return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        except Exception as exc:
+            errors.append(f"PIL: {exc}")
+
+        raise RuntimeError(
+            "屏幕截取失败（若《绝区零》以管理员权限运行或独占全屏，请右键以管理员身份运行 HUD，并将游戏切换为无边框窗口；也可点「读截图」直接识别）"
+            f" [{' | '.join(errors)}]"
+        )
 
     def capture_named_regions(
         self,

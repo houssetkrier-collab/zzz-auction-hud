@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import tkinter as tk
+import traceback
+from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Dict, List, Optional, Tuple
@@ -112,6 +114,7 @@ class ZzzAuctionHudApp:
         self.root.attributes("-alpha", 0.92)
         self.root.configure(bg=BG_MAIN)
         self.root.geometry("430x720+40+40")
+        self.root.report_callback_exception = self._handle_tk_exception
 
         self._init_vars()
         self._build_ui()
@@ -761,22 +764,34 @@ class ZzzAuctionHudApp:
         self.capture_and_evaluate()
         self._poll_job = self.root.after(1600, self._schedule_poll)
 
+    def _handle_tk_exception(self, exc_type, exc_val, exc_tb) -> None:
+        log_path = self.root_dir / "user_data" / "crash.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        tb_text = "".join(traceback.format_exception(exc_type, exc_val, exc_tb))
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(f"\n=== {datetime.now().isoformat(timespec='seconds')} ===\n{tb_text}")
+        if hasattr(self, "var_status"):
+            self.var_status.set(f"操作异常: {exc_val}（详情见 user_data/crash.log）")
+
     # --- Capture, Calibration, Demo, Board Editing ---
     def open_calibrator(self) -> None:
-        if self.click_through:
-            self.toggle_click_through()
-        rect, found = self.capturer.target_rect()
-        self.var_status.set(
-            f"校准目标：{'绝区零窗口' if found else '主屏幕'} ({rect.width}x{rect.height})"
-        )
-        RoiCalibratorOverlay(
-            self.root,
-            target_rect=rect,
-            roi=self.roi,
-            on_done=lambda saved: self.var_status.set(
-                "ROI 坐标已保存到 config/roi_profile.json" if saved else "已取消校准"
-            ),
-        )
+        try:
+            if self.click_through:
+                self.toggle_click_through()
+            rect, found = self.capturer.target_rect()
+            self.var_status.set(
+                f"校准目标：{'绝区零窗口' if found else '主屏幕'} ({rect.width}x{rect.height})"
+            )
+            RoiCalibratorOverlay(
+                self.root,
+                target_rect=rect,
+                roi=self.roi,
+                on_done=lambda saved: self.var_status.set(
+                    "ROI 坐标已保存到 config/roi_profile.json" if saved else "已取消校准"
+                ),
+            )
+        except Exception as exc:
+            self.var_status.set(f"打开校准器失败: {exc}")
 
     def capture_and_evaluate(self) -> None:
         try:
