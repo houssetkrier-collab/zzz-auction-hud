@@ -235,6 +235,47 @@ SYNTHETIC_BGR_MAP: Dict[Rarity, Tuple[int, int, int]] = {
 }
 
 
+def draw_debug_overlay(
+    board_bgr: np.ndarray,
+    parsed: BoardParseResult,
+    cols: int = 12,
+    rows: int = 10,
+) -> np.ndarray:
+    """Draw 12x10 grid lines, detected block boxes, and rarity labels for troubleshooting."""
+    vis = board_bgr.copy()
+    h_img, w_img = vis.shape[:2]
+    cw = w_img / max(1, cols)
+    ch = h_img / max(1, rows)
+
+    for c in range(1, cols):
+        x = int(round(c * cw))
+        cv2.line(vis, (x, 0), (x, h_img - 1), (90, 90, 90), 1)
+    for r in range(1, rows):
+        y = int(round(r * ch))
+        cv2.line(vis, (0, y), (w_img - 1, y), (90, 90, 90), 1)
+
+    for blk in parsed.blocks:
+        x1 = int(round(blk.col * cw)) + 2
+        y1 = int(round(blk.row * ch)) + 2
+        x2 = int(round((blk.col + blk.width) * cw)) - 2
+        y2 = int(round((blk.row + blk.height) * ch)) - 2
+        color = SYNTHETIC_BGR_MAP.get(blk.rarity, (255, 255, 255))
+        cv2.rectangle(vis, (x1, y1), (x2, y2), color, 2)
+        tag = "?" if blk.rarity == Rarity.UNKNOWN else blk.rarity.value
+        label = f"{tag}({blk.width}x{blk.height})"
+        cv2.putText(
+            vis,
+            label,
+            (x1 + 3, min(h_img - 4, y1 + 16)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.42,
+            (255, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
+    return vis
+
+
 def render_synthetic_board(
     blocks: Sequence[BoardBlock],
     cols: int = 12,

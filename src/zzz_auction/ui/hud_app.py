@@ -23,7 +23,7 @@ from ..models import (
     ValuationResult,
     Venue,
 )
-from ..vision.board_parser import BoardParser, render_synthetic_board
+from ..vision.board_parser import BoardParseResult, BoardParser, draw_debug_overlay, render_synthetic_board
 from ..vision.capture import RoiConfig, ScreenCapturer, imread_unicode
 from ..vision.ocr_clues import ClueOcrReader, parse_clue_lines, parse_price_range, parse_single_price
 from .overlay_win32 import enable_dpi_awareness, set_click_through
@@ -100,6 +100,8 @@ class ZzzAuctionHudApp:
         ]
         self.blocks: List[BoardBlock] = []
         self.last_result: Optional[ValuationResult] = None
+        self._last_board_bgr = None
+        self._last_parsed: Optional[BoardParseResult] = None
 
         self.click_through = False
         self.compact_mode = False
@@ -115,6 +117,12 @@ class ZzzAuctionHudApp:
         self.root.configure(bg=BG_MAIN)
         self.root.geometry("430x720+40+40")
         self.root.report_callback_exception = self._handle_tk_exception
+        ico_path = self.root_dir / "assets" / "zzz_hud.ico"
+        if ico_path.exists():
+            try:
+                self.root.iconbitmap(default=str(ico_path))
+            except Exception:
+                pass
 
         self._init_vars()
         self._build_ui()
@@ -348,8 +356,9 @@ class ZzzAuctionHudApp:
         for txt, cmd in (
             ("框选校准(F10)", self.open_calibrator),
             ("读截图", self.load_image_file),
+            ("存调试图", self.save_debug_capture),
             ("演练局", self.load_demo_board),
-            ("清空盘面", self.clear_board),
+            ("清空", self.clear_board),
         ):
             tk.Button(
                 tools,
@@ -532,7 +541,15 @@ class ZzzAuctionHudApp:
             justify="left",
             anchor="w",
         )
-        self.lbl_led_breakdown.pack(fill=tk.X, pady=(3, 0))
+        self.lbl_led_breakdown.pack(fill=tk.X, pady=(3, 4))
+
+        self.profit_chart = tk.Canvas(
+            sum_card,
+            height=48,
+            bg="#0A0D12",
+            highlightthickness=0,
+        )
+        self.profit_chart.pack(fill=tk.X)
 
         # Record match form
         form = tk.Frame(parent, bg=BG_CARD, highlightbackground=BORDER_SUBTLE, highlightthickness=1, padx=8, pady=6)
@@ -797,6 +814,8 @@ class ZzzAuctionHudApp:
         try:
             crops, rect, found_game = self.capturer.capture_named_regions()
             parsed = self.parser.parse_image(crops["board"])
+            self._last_board_bgr = crops["board"]
+            self._last_parsed = parsed
             self.grid = parsed.grid
             self.blocks = parsed.blocks
 
@@ -842,6 +861,8 @@ class ZzzAuctionHudApp:
             else:
                 board_img = img
             parsed = self.parser.parse_image(board_img)
+            self._last_board_bgr = board_img
+            self._last_parsed = parsed
             self.grid = parsed.grid
             self.blocks = parsed.blocks
             self._redraw_board_canvas()
@@ -855,6 +876,8 @@ class ZzzAuctionHudApp:
         # Run through the real OpenCV visual parser using a rendered synthetic board!
         synth_img = render_synthetic_board(demo_blocks, cols=self.cols, rows=self.rows, cell_px=48)
         parsed = self.parser.parse_image(synth_img)
+        self._last_board_bgr = synth_img
+        self._last_parsed = parsed
         self.grid = parsed.grid
         self.blocks = parsed.blocks
         self.var_venue.set(venue.value)
@@ -867,6 +890,23 @@ class ZzzAuctionHudApp:
         self.var_status.set(
             f"演练局已加载：经 OpenCV 实测识别出 {len(self.blocks)} 个藏品块（可点击格子体验实时重算）"
         )
+
+    def save_debug_capture(self) -> None:
+        if self._last_board_bgr is None or self._last_parsed is None:
+            self.var_status.set("暂无可保存的识图结果，请先按 F9 识图或加载演练局")
+            return
+        import cv2
+
+        debug_dir = self.root_dir / "debug_captures"
+        debug_dir.mkdir(parents=True, exist_ok=True)
+        vis = draw_debug_overlay(self._last_board_bgr, self._last_parsed, self.cols, self.rows)
+        out_path = debug_dir / f"board_debug_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+        ok, buf = cv2.imencode(".png", vis)
+        if ok:
+            buf.tofile(str(out_path))
+            self.var_status.set(f"已保存识图调试叠加图：{out_path.name}")
+        else:
+            self.var_status.set("保存调试图失败")
 
     def clear_board(self) -> None:
         self.grid = [[Rarity.EMPTY for _ in range(self.cols)] for _ in range(self.rows)]
@@ -1067,8 +1107,10 @@ class ZzzAuctionHudApp:
 
         for item in self.tree.get_children():
             self.tree.delete(item)
+        recent = self.ledger.list_matches(limit=60)
+        self._draw_profit_chart(list(reversed(recent[:18])))
         outcome_map = {"WON": "中标", "PASS_REBATE": "吃返还", "PASS_ZERO": "停手"}
-        for rec in self.ledger.list_matches(limit=60):
+        for rec in recent:
             v_lbl = VENUE_LABELS.get(Venue(rec.venue), rec.venue) if rec.venue in ("public", "nouveau", "tycoon") else rec.venue
             val_col = rec.actual_value if rec.outcome == "WON" else rec.rebate_received
             self.tree.insert(
@@ -1083,6 +1125,30 @@ class ZzzAuctionHudApp:
                     f"{'+' if rec.net_profit > 0 else ''}{fmt_coin(rec.net_profit)}",
                 ),
             )
+
+    def _draw_profit_chart(self, records) -> None:
+        cv = self.profit_chart
+        cv.delete("all")
+        w = max(360, int(cv.winfo_width() or 380))
+        h = 48
+        mid_y = h // 2
+        cv.create_line(4, mid_y, w - 4, mid_y, fill="#263042", width=1)
+        if not records:
+            cv.create_text(w // 2, mid_y, text="记录对局后显示近 18 局盈亏趋势柱状图", fill=TEXT_MUTED, font=("Microsoft YaHei UI", 8))
+            return
+        max_abs = max(max(abs(r.net_profit) for r in records), 1.0)
+        n = len(records)
+        slot_w = (w - 16) / max(1, n)
+        bar_w = max(4.0, min(16.0, slot_w * 0.68))
+        for i, rec in enumerate(records):
+            cx = 8 + (i + 0.5) * slot_w
+            bh = (abs(rec.net_profit) / max_abs) * (mid_y - 5)
+            color = STATUS_BUY if rec.net_profit >= 0 else STATUS_PASS
+            if rec.net_profit >= 0:
+                y1, y2 = mid_y - max(2.0, bh), mid_y
+            else:
+                y1, y2 = mid_y, mid_y + max(2.0, bh)
+            cv.create_rectangle(cx - bar_w / 2, y1, cx + bar_w / 2, y2, fill=color, outline="")
 
     def _delete_selected_match(self) -> None:
         sel = self.tree.selection()

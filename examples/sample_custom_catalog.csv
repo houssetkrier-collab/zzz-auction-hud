@@ -1,0 +1,6 @@
+id,name,rarity,width,height,category,price_min,price_max,weight
+sample_c_1x1,示例C级旧磁带,C,1,1,音像,2000,4500,1.0
+sample_b_2x1,示例B级邦布手办,B,2,1,潮玩,8500,14500,1.0
+sample_a_2x2,示例A级精密怀表,A,2,2,古董,25000,41000,1.1
+sample_s_2x2,示例S级新艾利都冠冕,S,2,2,古董,48000,82000,1.0
+sample_z_2x2,示例Z级异化核心,Z,2,2,秘宝,82000,165000,1.0

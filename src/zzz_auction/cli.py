@@ -96,7 +96,33 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--clue-cost", default="0", help="Clue cost spent so far")
     ap.add_argument("--clue", action="append", default=[], help="Clue text (repeatable, e.g. --clue 'Z=2' --clue '18万~46万')")
     ap.add_argument("--catalog", type=Path, default=None, help="Custom JSON catalog path")
+    ap.add_argument(
+        "--validate-catalog",
+        type=Path,
+        default=None,
+        help="Validate an external JSON/CSV catalog file and print rarity breakdown",
+    )
     args = ap.parse_args(argv)
+
+    if args.validate_catalog is not None:
+        cat = ItemCatalog.load_default()
+        count = cat.import_external(args.validate_catalog, replace=True)
+        breakdown = {}
+        for it in cat.items:
+            breakdown[it.rarity.value] = breakdown.get(it.rarity.value, 0) + 1
+        print(
+            json.dumps(
+                {
+                    "valid": True,
+                    "file": str(args.validate_catalog),
+                    "total_items": count,
+                    "by_rarity": breakdown,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
 
     if args.eval_image is not None:
         return run_offline_eval(

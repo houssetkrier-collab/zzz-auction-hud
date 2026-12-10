@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 
 from zzz_auction.models import BoardBlock, Rarity
-from zzz_auction.vision.board_parser import BoardParser, render_synthetic_board
+from zzz_auction.vision.board_parser import BoardParser, draw_debug_overlay, render_synthetic_board
 from zzz_auction.vision.capture import RoiConfig
 from zzz_auction.vision.ocr_clues import parse_clue_lines, parse_price_range, parse_single_price
 
@@ -32,6 +32,9 @@ class TestVisionAndClues(unittest.TestCase):
         got_sig = sorted((b.row, b.col, b.width, b.height, b.rarity) for b in result.blocks)
         exp_sig = sorted((b.row, b.col, b.width, b.height, b.rarity) for b in expected)
         self.assertEqual(got_sig, exp_sig)
+
+        debug_img = draw_debug_overlay(img, result)
+        self.assertEqual(debug_img.shape, img.shape)
 
     def test_clue_and_price_parsing(self) -> None:
         self.assertEqual(parse_single_price("当前最高出价：21.5万"), 215000.0)
