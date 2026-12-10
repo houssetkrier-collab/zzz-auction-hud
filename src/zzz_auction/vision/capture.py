@@ -187,9 +187,12 @@ class ScreenCapturer:
                     return WindowRect(left=0, top=0, width=w, height=h, title="PrimaryScreen")
             except Exception:
                 pass
-        img = ImageGrab.grab()
-        w, h = img.size
-        return WindowRect(left=0, top=0, width=w, height=h, title="PrimaryScreen")
+        try:
+            img = ImageGrab.grab()
+            w, h = img.size
+            return WindowRect(left=0, top=0, width=w, height=h, title="PrimaryScreen")
+        except Exception:
+            return WindowRect(left=0, top=0, width=1920, height=1080, title="FallbackScreen")
 
     def target_rect(self) -> Tuple[WindowRect, bool]:
         """Return (WindowRect, found_game_window)."""
